@@ -39,13 +39,36 @@ Reference-compiler configs declare `season: ACTIVE_SEASON`; saved state is stamp
 
 ## Data and Authentication
 
-- `src/supabaseClient.js` owns the singleton browser Supabase client.
-- Authentication uses Google OAuth through Supabase Auth.
-- `App.jsx` calls `getSession()` during startup and subscribes to `onAuthStateChange`.
-- Supabase is used for authentication only. No backend data reads or writes exist yet; every practice tool persists explicitly to browser `localStorage` and never uploads user data.
-- `requiresAuth` / `AuthRequired` exist to gate modules that will need a backend identity, but no registered module sets `requiresAuth: true` yet.
-- When backend practice storage is added, it must be scoped by the authenticated user id and event id, and Row Level Security (not client-side filters) must be the guard.
+- `src/supabaseClient.js` owns the singleton browser Supabase client. Client creation is deferred so Astro builds need no secrets; guests get inert auth reads.
+- Authentication uses Google OAuth through Supabase Auth. `App.jsx` calls `getSession()` during startup and subscribes to `onAuthStateChange`; the app shell never waits on the session.
+- Today Supabase is authentication only: every practice tool persists to browser `localStorage`. Phase 4 adds an optional account layer without changing that local-first contract.
+- `requiresAuth` / `AuthRequired` remain capability gates for future modules that genuinely cannot work without a backend. Migrating a tool to account sync does **not** set `requiresAuth: true` — guests keep every tool.
 - Database failures must be distinguishable from an empty result. Demo/fallback records must never appear as real user history without an explicit demo state.
+
+### Phase 4 backend design (approved 2026-11-29)
+
+**One table, one row per tool/season.** `public.practice_records` is the only new table:
+
+| column | type | rule |
+| --- | --- | --- |
+| `id` | `uuid` | primary key, `gen_random_uuid()` |
+| `user_id` | `uuid` | `not null references auth.users(id) on delete cascade` |
+| `event_id` | `text` | `not null`; the season storage code from `EVENT_STORAGE_CODES` (e.g. `electricvehicle-c`, `writeitdoit-b`), so divisions stay distinct |
+| `kind` | `text` | `not null`; the storage module id (`practice-runs`, `build-log`, `notebook`, `gases`, `kinetics`, `reference-sheet`, `reference-binder`, `specimen-cards`, `logic-canvas`, `course-geometry`) |
+| `season_year` | `integer` | `not null`; `ACTIVE_SEASON.year`, so a new manual never mixes with the old one |
+| `data` | `jsonb` | `not null`; the exact localStorage payload (array for logs, object for documents) |
+| `client_updated_at` | `timestamptz` | `not null`; client clock, the last-write-wins input |
+| `updated_at` | `timestamptz` | `not null default now()`; server receipt time for audit |
+
+`unique (user_id, event_id, kind, season_year)` makes an upsert idempotent; index `(user_id, event_id, season_year)` serves history views. Reason for one table: the tools already store whole payloads under one key each, so this preserves their shapes and needs one policy set instead of one per domain. Rejected: per-domain tables (schema churn for every new tool, duplicated policies) and one row per log entry (breaks parity with localStorage export/import and scatters a single tool's state).
+
+**RLS is the only guard.** Enable RLS; `select`/`insert`/`update`/`delete` policies all require `auth.uid() = user_id` (`with check` on writes). Revoke table grants from `anon`, grant to `authenticated`. No service-role key or privileged Supabase client in the browser. No team/coach policies in this schema; team views, if ever approved, get their own membership tables and policies rather than a retrofit.
+
+**One storage boundary, no tool-level Supabase calls.** Add `src/data/practiceUtils.js` (pure) for `practiceKey(eventId, moduleId, season)` derived from the same season tokens as `storageKey`, `toRow`/`fromRow` and `newestWins`; add `src/data/practiceStore.js` as the only module that calls `supabase.from('practice_records')`. It returns `{ ok: true, data }` or `{ ok: false, reason }` with `reason` one of `unauthenticated`, `offline`, `db-error`, `conflict`; it never throws a raw Supabase error into a tool. `supabaseClient.js` gains a lazy `from` getter built on the existing deferred `getClient()`, so builds stay secret-free. Guests short-circuit to localStorage without a network call.
+
+**Local-first writes and failure semantics.** A save always writes localStorage first, then (when signed in) upserts the same payload; success reads "Saved to account", failure reads "Saved locally — account sync unavailable" with retry, never "Saved to account". A load reads localStorage immediately, then fetches the row; `error` is a DB failure, an empty `data` is genuinely no account record, and neither is shown as demo history. If the remote `client_updated_at` is newer, show a stated last-write-wins conflict with "Keep mine / Keep account" and copy the chosen payload to both stores. Import from an existing localStorage/JSON export goes through the same utils; CSV remains a local export only.
+
+**Sequence.** The DDL in `supabase/migrations/20261129090000_practice_records.sql` was applied in the Supabase project on 2026-11-29; `supabase/RLS_VERIFICATION.md` is the apply-time checklist. Core RLS checks passed (RLS on, four policies, owner insert/read, anon denied, other-user denied; test rows rolled back), while the upsert-identity check remains pending. Implement the rest in the roadmap's order: EV RunLogger and Boomilever BuildLog, compiler sheets, notebooks, failure/conflict UI, history views. `requiresAuth` stays unchanged throughout; account sync is opt-in for signed-in users.
 
 ## Registry Contract
 

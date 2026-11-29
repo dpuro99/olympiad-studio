@@ -146,9 +146,11 @@ Sequence (each its own session):
 2. **Migrate logs first:** EV RunLogger + Boomilever BuildLog (simplest shape) — local-first with explicit "Saved locally / Saved to account" states and an import path from localStorage export. Note: EV logs persist computed score snapshots (frozen to the season's formula); prefer Boomilever's raw-inputs-then-re-derive pattern for new schemas.
 3. **Compiler sheets:** sync reference-compiler documents per event.
 4. **Notebooks:** anatomy notes, kinetics experiments.
-5. **Auth gating:** flip migrated modules to `requiresAuth: true`; guest mode stays fully functional on localStorage (`AuthRequired` already gates).
+5. **Auth gating:** keep migrated modules guest-accessible — account sync is opt-in for signed-in users and `requiresAuth` stays reserved for future backend-only modules (decided 2026-11-29; see `systemArchitecture.md`).
 6. **Failure semantics:** distinguishable DB error vs empty; explicit "offline — kept locally" banner or queue; sync-conflict resolution (last-write-wins + timestamp, stated in UI); no demo records ever shown as real.
 7. **History views:** cross-device per-event history.
+
+**Step 1 applied and core-verified 2026-11-29:** schema + RLS design is in `memory_bank/systemArchitecture.md` (`practice_records`, one row per tool/season, `auth.uid() = user_id` policies, one `practiceStore` boundary). David applied `supabase/migrations/20261129090000_practice_records.sql` in the Supabase SQL Editor; core checks passed (`relrowsecurity = true`, four policies, owner insert/read, anon denied, another user denied) with rolled-back test rows. The upsert-identity check in `supabase/RLS_VERIFICATION.md` remains pending. Coach/team sharing is out of scope for this schema; team views need their own membership tables if ever approved. Next: migrate logs first behind the one `practiceStore` boundary.
 
 **Constraints:** never remove localStorage support; never store anything beyond practice data; keep `.env`/keys out of git. **Exit:** a signed-in user's log survives a browser switch; a guest is never blocked from any existing tool.
 
