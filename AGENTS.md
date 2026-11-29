@@ -1,12 +1,12 @@
 # AGENTS.md
 
-Olympiad Studio: React 19 + Vite SPA of rule-grounded Science Olympiad prep tools. No router — navigation is local state in `src/App.jsx`.
+Olympiad Studio: Astro static site with React 19 islands for rule-grounded Science Olympiad prep tools. Real URLs are generated at build time; navigation uses ordinary anchors to generated pages, with Astro `ClientRouter` swapping them smoothly and no SPA route state.
 
 Generic best practices (commit policy, cross-session memory habits, a11y/security, working style) live in the global `~/.config/opencode/AGENTS.md` and apply here too. This file holds repo-specific rules only.
 
 ## Commands
 
-- `npm run dev` — Vite dev server (base path `/olympiad-studio/`)
+- `npm run dev` — Astro dev server (base path `/olympiad-studio/`)
 - `npm test` — Node's built-in test runner over `tests/`; run one file with `npm test -- tests/electricvehicle-score.test.js`
 - `npm run lint`, `npm run build`
 - `npm run deploy` — build + `gh-pages -d dist` (GitHub Pages)
@@ -22,14 +22,15 @@ Generic best practices (commit policy, cross-session memory habits, a11y/securit
 
 - `src/components/events/registry.js` is the single source of truth for events/modules. Register new tools there with `id, ti, label, cat, live, requiresAuth, component, desc` plus `eventName, manualReference, eventUrl, rulesUrl`; never hardcode into `App.jsx`/`Home.jsx`. Wire components as `lazy()` imports at the top (see the build-event-tool skill). Unfinished tools use `live: false`; backend tools set `requiresAuth: true` (App gates guests via `AuthRequired`).
 - `src/components/events/<event>/` owns that event's formulas, parsing, constants, and UI. Keep event logic out of global files.
-- `src/App.jsx` owns theme, auth/session, landing-vs-workspace gating, the current page (`dashboard` or `all-tools`), and the active tool overlay. The Dashboard shows starred events' tools grouped by event with the Objective Tracker; All Tools shows every event's tools. Event picking/starring lives in the Dashboard's `Choose events` dropdown, not in the nav. Do not add a router or state library without a demonstrated need and approval.
+- `src/routing/siteRoutes.js` is the single source of truth for static URLs. Astro's `src/pages/**` generates one HTML document per route from that manifest and passes a serializable `route` prop into the React island; module/compiler/general URLs must never be hand-listed in `App.jsx` or Astro pages. Compiler modules use the canonical `/compiler/:eventId` URL.
+- `src/App.jsx` hydrates the route: it owns theme, auth/session, profile, and rendering, but never navigation state. The Dashboard shows starred events' tools grouped by event with the Objective Tracker; All Tools shows every event's tools. Event picking/starring lives in the Dashboard's `Choose events` dropdown, not in the nav. Navigation uses generated anchors and Astro's `ClientRouter`; do not reintroduce SPA route state or `sessionStorage` navigation. Do not use `transition:persist` or `transition:persist-props` on App islands — the generated `route` prop must change with each page.
 - `src/components/general/` = shared landing/dashboard views.
-- `src/supabaseClient.js` is the singleton Supabase client, reading `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY` (throws if either is missing). Supabase is Google OAuth only — there is no backend data access yet; practice tools persist to browser `localStorage`. Future backend storage must scope by authenticated user + event with RLS, not client-side filters.
+- `src/supabaseClient.js` is the singleton Supabase client, reading `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY` lazily so Astro builds do not need deployment secrets. When they are absent, auth reads are inert for guests and sign-in returns a clear error instead of crashing the app. Supabase is Google OAuth only — there is no backend data access yet; practice tools persist to browser `localStorage`. Future backend storage must scope by authenticated user + event with RLS, not client-side filters.
 
 ## Project conventions
 
 - Theme via `data-theme` on the document root + CSS custom props in `src/index.css`; prefer theme variables over hardcoded colors.
-- Use Tabler Icons through the `ti-*` CDN class convention (Tabler pinned at 3.49.0 in `index.html`); avoid hand-rolled SVGs for ordinary icons (tool-internal visualizations may use SVG).
+- Use Tabler Icons through the `ti-*` CDN class convention (Tabler pinned at 3.49.0 in `src/layouts/BaseLayout.astro`); avoid hand-rolled SVGs for ordinary icons (tool-internal visualizations may use SVG).
 - Flexbox/grid with wrapping; tool panels must stack cleanly on narrow screens. Technical values/units use monospace.
 - Match controls to semantics (buttons act, links navigate, checkboxes toggle). Keep hover/focus styling in CSS, not JS mouse handlers.
 

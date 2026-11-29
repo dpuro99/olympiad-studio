@@ -1,10 +1,9 @@
 import { test, expect } from '@playwright/test';
 import {
-  BASE_PATH,
   captureSnapshot,
   confirmStar,
   expectNoHorizontalOverflow,
-  seedNavigation,
+  openDashboard,
   SEASON_YEAR,
   SHELL_READY_TIMEOUT,
   trackConsoleIssues
@@ -17,9 +16,7 @@ const anatomyObjective = anatomyConfig.objectiveGroups[0].objectives[0];
 
 async function openTracker(page, init) {
   if (init) await init(page);
-  const errors = trackConsoleIssues(page);
-  await seedNavigation(page, { page: 'dashboard', profile: { starredEventIds: STUDY_IDS } });
-  await page.goto(BASE_PATH, { waitUntil: 'domcontentloaded' });
+  const errors = await openDashboard(page, { profile: { starredEventIds: STUDY_IDS } });
   await page.getByRole('heading', { name: 'Study progress', level: 2 })
     .waitFor({ timeout: SHELL_READY_TIMEOUT });
   // The full objective table lives in a modal so the rail stays compact.
@@ -31,11 +28,10 @@ async function openTracker(page, init) {
 test('the tracker sits in a right rail beside the tools on desktop', async ({ page }, testInfo) => {
   const errors = trackConsoleIssues(page);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await seedNavigation(page, { page: 'dashboard', profile: { starredEventIds: ['anatomy'] } });
-  await page.goto(BASE_PATH, { waitUntil: 'domcontentloaded' });
+  await openDashboard(page, { profile: { starredEventIds: ['anatomy'] } });
   await expect(page.getByRole('heading', { name: 'Study progress', level: 2 }))
     .toBeVisible({ timeout: SHELL_READY_TIMEOUT });
-  await expect(page.getByRole('button', { name: 'Open compiler', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Open compiler', exact: true })).toHaveCount(0);
   await expect(page.locator('.dashboard-rail table')).toHaveCount(0);
 
   const toolsBox = await page.locator('.dashboard-main .event-section').first().boundingBox();
@@ -49,7 +45,7 @@ test('the tracker sits in a right rail beside the tools on desktop', async ({ pa
   // The workbench split is roughly 68 / 32, not a token right-hand column.
   expect(toolsBox.width).toBeGreaterThan(railBox.width * 1.8);
   expect(toolsBox.width).toBeLessThan(railBox.width * 2.6);
-  await expect(page.getByRole('group', { name: 'Saved sheets' }).getByRole('button')).toBeVisible();
+  await expect(page.getByRole('group', { name: 'Saved sheets' }).getByRole('link')).toBeVisible();
 
   await captureSnapshot(page, testInfo, 'dashboard_two_column');
   expect(errors).toEqual([]);
@@ -57,8 +53,7 @@ test('the tracker sits in a right rail beside the tools on desktop', async ({ pa
 
 test('the objective table opens as a focus-managed modal and closes without changing filters', async ({ page }) => {
   const errors = trackConsoleIssues(page);
-  await seedNavigation(page, { page: 'dashboard', profile: { starredEventIds: STUDY_IDS } });
-  await page.goto(BASE_PATH, { waitUntil: 'domcontentloaded' });
+  await openDashboard(page, { profile: { starredEventIds: STUDY_IDS } });
 
   const trigger = page.getByRole('button', { name: /^Review all objectives/ });
   await expect(trigger).toBeVisible();
@@ -81,8 +76,7 @@ test('the objective table opens as a focus-managed modal and closes without chan
 test('dashboard cards use compact star controls, pastel stage pills and a one-pixel hover lift', async ({ page }) => {
   const errors = trackConsoleIssues(page);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await seedNavigation(page, { page: 'dashboard', profile: { starredEventIds: STUDY_IDS } });
-  await page.goto(BASE_PATH, { waitUntil: 'domcontentloaded' });
+  await openDashboard(page, { profile: { starredEventIds: STUDY_IDS } });
   await expect(page.getByRole('heading', { name: 'Study progress', level: 2 }))
     .toBeVisible({ timeout: SHELL_READY_TIMEOUT });
 
@@ -125,8 +119,7 @@ test('dashboard cards use compact star controls, pastel stage pills and a one-pi
 
 test('My Events starts empty and starring an event builds the workspace', async ({ page }, testInfo) => {
   const errors = trackConsoleIssues(page);
-  await seedNavigation(page, {});
-  await page.goto(BASE_PATH, { waitUntil: 'domcontentloaded' });
+  await openDashboard(page);
   await page.waitForSelector('.dashboard-shell', { timeout: SHELL_READY_TIMEOUT });
 
   await expect(page.getByRole('heading', { name: 'Dashboard', level: 1 })).toBeVisible();
@@ -149,22 +142,23 @@ test('My Events starts empty and starring an event builds the workspace', async 
   // EV has no research study compiler, so it would contribute zero sources.
   await expect(page.getByRole('group', { name: 'Saved sheets' })).toContainText('0/1');
 
-  await page.getByRole('button', { name: 'Open Practice Notes' }).click();
+  await page.getByRole('link', { name: 'Open Practice Notes' }).click();
+  await expect(page).toHaveURL(/\/olympiad-studio\/events\/anatomy\/anatomy-notes\/?$/);
   await expect(page.getByRole('heading', { name: 'Practice Notes', level: 1 })).toBeVisible();
   expect(errors).toEqual([]);
 });
 
 test('the Saved sheets stat opens the Chemistry Lab compiler as a zero-state call to action', async ({ page }) => {
   const errors = trackConsoleIssues(page);
-  await seedNavigation(page, { page: 'dashboard', profile: { starredEventIds: ['anatomy'] } });
-  await page.goto(BASE_PATH, { waitUntil: 'domcontentloaded' });
+  await openDashboard(page, { profile: { starredEventIds: ['anatomy'] } });
 
   const savedSheets = page.getByRole('group', { name: 'Saved sheets' });
   await expect(savedSheets).toContainText('0/1');
-  await savedSheets.getByRole('button', {
+  await savedSheets.getByRole('link', {
     name: 'Open Chemistry Lab Reference and Study Compiler'
   }).click();
 
+  await expect(page).toHaveURL(/\/olympiad-studio\/compiler\/chemlab\/?$/);
   await expect(page.getByRole('heading', { name: 'Reference & Study Compiler', level: 1 }))
     .toBeVisible({ timeout: 20_000 });
   await expect(page.getByRole('combobox', { name: 'Compiler event' })).toHaveValue('chemlab');
@@ -219,7 +213,8 @@ test('a saved compiler sheet rolls up status, notes and opens back into the comp
   await expect(rows.first()).toContainText(anatomyObjective.label);
   await captureSnapshot(page, testInfo, 'dashboard_tracker_saved');
 
-  await page.getByRole('button', { name: `Open ${anatomyObjective.label} in Anatomy and Physiology compiler` }).click();
+  await page.getByRole('link', { name: `Open ${anatomyObjective.label} in Anatomy and Physiology compiler` }).click();
+  await expect(page).toHaveURL(/\/olympiad-studio\/compiler\/anatomy\/?$/);
   await expect(page.getByRole('heading', { name: 'Reference & Study Compiler', level: 1 }))
     .toBeVisible({ timeout: 20_000 });
   const breadcrumb = page.getByRole('navigation', { name: 'Breadcrumb' });
@@ -260,8 +255,7 @@ test('a browser that denies storage is not shown as an empty tracker', async ({ 
       return original.call(this, key);
     };
   });
-  await seedNavigation(page, { page: 'dashboard', profile: { starredEventIds: STUDY_IDS } });
-  await page.goto(BASE_PATH, { waitUntil: 'domcontentloaded' });
+  await openDashboard(page, { profile: { starredEventIds: STUDY_IDS } });
   await expect(page.getByRole('heading', { name: 'Study progress', level: 2 }))
     .toBeVisible({ timeout: SHELL_READY_TIMEOUT });
   await expect(page.getByRole('alert').filter({ hasText: 'blocked reading saved sheets' })).toBeVisible();
@@ -271,8 +265,7 @@ test('a browser that denies storage is not shown as an empty tracker', async ({ 
 test('the embedded tracker fits a 375px phone viewport', async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 375, height: 812 } });
   const page = await context.newPage();
-  await seedNavigation(page, { page: 'dashboard', profile: { starredEventIds: STUDY_IDS } });
-  await page.goto(BASE_PATH, { waitUntil: 'domcontentloaded' });
+  await openDashboard(page, { profile: { starredEventIds: STUDY_IDS } });
   await expect(page.getByRole('heading', { name: 'Study progress', level: 2 }))
     .toBeVisible({ timeout: SHELL_READY_TIMEOUT });
   await expectNoHorizontalOverflow(page, 375);

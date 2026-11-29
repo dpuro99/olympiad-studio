@@ -1,0 +1,16 @@
+---
+import Layout from '../layouts/BaseLayout.astro';
+import App from '../App.jsx';
+import { notFoundHref } from '../routing/siteRoutes.js';
+
+const route = {
+  kind: 'not-found',
+  path: notFoundHref(),
+  title: 'Page not found · Olympiad Studio',
+  description: 'The page you requested is not part of Olympiad Studio.'
+};
+---
+
+<Layout title={route.title} description={route.description}>
+  <App client:load route={route} />
+</Layout>

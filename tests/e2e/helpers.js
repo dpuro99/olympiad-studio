@@ -5,10 +5,10 @@ import { ACTIVE_SEASON } from '../../src/seasons/manifest.js';
 import { fileStem, storageKey } from '../../src/seasons/storageKeys.js';
 
 export const BASE_PATH = '/olympiad-studio/';
-export const NAVIGATION_KEY = 'olympiad-studio-navigation';
+export const THEME_KEY = 'olympiad-studio-theme';
 export const PROFILE_KEY = 'olympiad-studio.profile';
 export const SCREENSHOT_DIR = 'test-results/screenshots';
-// First paint after a source edit races Vite's dependency re-optimization on the
+// First paint after a source edit races Astro's dependency optimization on the
 // OneDrive mount: the app shell can take >20 s even though the bundle is tiny.
 // This budget covers that dev-server stall, not slow application code.
 export const SHELL_READY_TIMEOUT = 40_000;
@@ -35,66 +35,104 @@ export const COMPILER_FILE_STEMS = Object.fromEntries(
 );
 
 /**
- * Seed the browser-local profile and the session navigation in one init script.
- *
- * `eventId`/`moduleId` map to the tool overlay used by every event spec. An
- * `eventId` with no module means the All Tools page, where that event's tools
- * are grouped with every other event. `page` selects the workspace page when
- * no tool is open. Stars are seeded so the profile and page agree.
+ * Astro serves real routes: there is no session navigation payload to seed.
+ * Only the two browser-local settings the harness needs up front are seeded
+ * here, before the first document load. Seeding is an initial state, not a
+ * reset on every reload: an edited profile must survive navigation.
  */
-export function seedNavigation(page, {
-  eventId = null,
-  moduleId,
-  generalToolId,
-  theme = 'light',
-  page: workspacePage,
-  activeTool,
-  profile,
-  rawProfile
-} = {}) {
-  const tool = activeTool
-    || (generalToolId ? { kind: 'general', toolId: generalToolId }
-      : eventId && moduleId
-        ? (moduleId.endsWith('-reference-compiler')
-          ? { kind: 'compiler', eventId }
-          : { kind: 'module', eventId, moduleId })
-        : null);
-  const resolvedPage = workspacePage || (tool ? 'dashboard' : (eventId ? 'all-tools' : 'dashboard'));
-  const autoStars = [tool?.eventId, eventId].filter(Boolean);
+export function seedBrowserState(page, { profile, rawProfile, theme } = {}) {
   const seededProfile = profile
     ? {
       displayName: profile.displayName ?? 'Guest',
       level: profile.level ?? 'regional',
-      starredEventIds: [...new Set([...(profile.starredEventIds || []), ...autoStars])]
+      starredEventIds: [...new Set(profile.starredEventIds || [])]
     }
-    : {
-      displayName: 'Guest',
-      level: 'regional',
-      starredEventIds: [...new Set(autoStars)]
-    };
-  const nav = {
-    currentView: 'dashboard',
-    isGuest: true,
-    theme,
-    page: resolvedPage,
-    activeTool: tool
-  };
+    : null;
   return page.addInitScript((payload) => {
-    sessionStorage.setItem(payload.navKey, JSON.stringify(payload.nav));
-    // Seeding is an initial state, not a reset on every reload: an edited
-    // profile must survive navigation (the profile popover test depends on it).
     if (payload.rawProfile !== undefined) {
       localStorage.setItem(payload.profileKey, payload.rawProfile);
-    } else if (!localStorage.getItem(payload.profileKey)) {
+    } else if (payload.profile && !localStorage.getItem(payload.profileKey)) {
       localStorage.setItem(payload.profileKey, JSON.stringify(payload.profile));
     }
+    if (payload.theme) localStorage.setItem(payload.themeKey, payload.theme);
   }, {
-    navKey: NAVIGATION_KEY,
     profileKey: PROFILE_KEY,
-    nav,
+    themeKey: THEME_KEY,
     profile: seededProfile,
-    rawProfile
+    rawProfile,
+    theme: theme ?? null
   });
+}
+
+/**
+ * Route builders for the Astro static pages. Routes are relative to BASE_PATH
+ * so the configured baseURL stays the single source of truth for the host.
+ */
+export function modulePath(eventId, moduleId) {
+  if (moduleId.endsWith('-reference-compiler')) return `compiler/${eventId}`;
+  return `events/${eventId}/${moduleId}`;
+}
+
+export function generalToolPath(toolId) {
+  return `general/${toolId}`;
+}
+
+export function fullUrl(route = '') {
+  return `${BASE_PATH}${route.replace(/^\/+/, '')}`;
+}
+
+/**
+ * Full document navigation with the same ready guard for every route. The
+ * module/app shell must show its persistent header; the 404 page only needs
+ * a rendered body because its layout can legitimately omit app chrome.
+ */
+export async function visit(page, route = '') {
+  const url = fullUrl(route);
+  await page.goto(url, { waitUntil: 'domcontentloaded' });
+  // The generated shell paints before React attaches handlers. Waiting for the
+  // app's hydration marker keeps click flows from racing that gap on a cold
+  // dev server, where the shell is visible but the picker button is inert.
+  await page.waitForSelector('html[data-app-hydrated="true"]', { timeout: SHELL_READY_TIMEOUT });
+  await page.evaluate(() => window.scrollTo(0, 0));
+  return url;
+}
+
+async function openRoute(page, route, options = {}) {
+  const errors = trackConsoleIssues(page);
+  if (options.profile || options.rawProfile || options.theme) {
+    await seedBrowserState(page, options);
+  }
+  await visit(page, route, options);
+  return errors;
+}
+
+export function openLanding(page, options = {}) {
+  return openRoute(page, '', options);
+}
+
+export function openDashboard(page, options = {}) {
+  return openRoute(page, 'dashboard', options);
+}
+
+export function openAllTools(page, options = {}) {
+  return openRoute(page, 'all-tools', options);
+}
+
+export function openCompiler(page, { eventId, ...options } = {}) {
+  return openRoute(page, `compiler/${eventId}`, options);
+}
+
+export function openUnknownRoute(page, route = 'this-route-does-not-exist') {
+  return openRoute(page, route);
+}
+
+/** Both landing CTAs are real anchors after the Astro migration. */
+export function guestEntryLinks(page) {
+  return page.getByRole('link', { name: /Continue as guest|Enter the studio without signing in/ });
+}
+
+export function guestEntryLink(page) {
+  return guestEntryLinks(page).first();
 }
 
 const TELEMETRY_RE = /supabase|auth-js|AuthRetryableFetchError|SessionMissingError|analytics|react-ga|google|gapi|favicon|google-analytics|googletagmanager/i;
@@ -123,7 +161,16 @@ export function trackConsoleIssues(page) {
     // Third-party telemetry can fail with transient network errors under the
     // Windows interop browser; the console handler already ignores it.
     if (/google-analytics|googletagmanager|google|gapi|analytics/i.test(url)) return;
-    issues.push(`requestfailed: ${request.method()} ${url} ${request.failure()?.errorText || ''}`);
+    const failure = request.failure()?.errorText || '';
+    // Astro's ClientRouter can cancel a duplicate page fetch when a navigation
+    // supersedes a prefetch. The rendering assertions prove the route loaded;
+    // a cancelled asset still fails above, so it cannot hide a broken bundle.
+    if (request.method() === 'GET' && /ERR_ABORTED/i.test(failure)) {
+      const pathname = new URL(url).pathname;
+      const lastSegment = pathname.split('/').filter(Boolean).pop() || '';
+      if (pathname.startsWith(BASE_PATH) && !pathname.includes('/_astro/') && !/\.[a-z0-9]+$/i.test(lastSegment)) return;
+    }
+    issues.push(`requestfailed: ${request.method()} ${url} ${failure}`);
   });
   return issues;
 }
@@ -155,22 +202,12 @@ export async function captureSnapshot(page, testInfo, name) {
   return { shotPath, domPath };
 }
 
-export async function openModule(page, testInfo, { eventId, moduleId, theme = 'light' }) {
-  const errors = trackConsoleIssues(page);
-  await seedNavigation(page, { eventId, moduleId, theme });
-  await page.goto(BASE_PATH, { waitUntil: 'domcontentloaded' });
-  await page.waitForSelector('header', { timeout: SHELL_READY_TIMEOUT });
-  await page.evaluate(() => window.scrollTo(0, 0));
-  return errors;
+export function openModule(page, testInfo, { eventId, moduleId, ...options }) {
+  return openRoute(page, modulePath(eventId, moduleId), options);
 }
 
-export async function openGeneralTool(page, { toolId, theme = 'light' }) {
-  const errors = trackConsoleIssues(page);
-  await seedNavigation(page, { generalToolId: toolId, theme });
-  await page.goto(BASE_PATH, { waitUntil: 'domcontentloaded' });
-  await page.waitForSelector('header', { timeout: SHELL_READY_TIMEOUT });
-  await page.evaluate(() => window.scrollTo(0, 0));
-  return errors;
+export function openGeneralTool(page, { toolId, ...options }) {
+  return openRoute(page, generalToolPath(toolId), options);
 }
 
 export async function expectModuleRendered(page, { label, expectText }) {

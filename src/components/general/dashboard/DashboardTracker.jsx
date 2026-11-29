@@ -11,6 +11,7 @@ import {
   buildObjectiveTracker,
   filterObjectiveRows
 } from './objectiveTrackerUtils.js';
+import { compilerHref } from '../../../routing/siteRoutes.js';
 
 const chipStyle = {
   display: 'inline-block', padding: '2px 8px', borderRadius: 'var(--radius-full)',
@@ -22,29 +23,28 @@ function statusChip(status) {
   return <span style={chipStyle}>{STATUS_LABELS[status]}</span>;
 }
 
-function ProgressStat({ label, value, hint, actionLabel, onAction }) {
+function ProgressStat({ label, value, hint, actionLabel, actionHref }) {
   return (
-    <div role="group" aria-label={label} className={`dashboard-stat${onAction ? ' dashboard-stat-action' : ''}`}>
+    <div role="group" aria-label={label} className={`dashboard-stat${actionHref ? ' dashboard-stat-action' : ''}`}>
       <span className="dashboard-stat-value">{value}</span>
       <span className="dashboard-stat-label">{label}</span>
       {hint && <span className="dashboard-stat-hint">{hint}</span>}
-      {onAction && (
-        <button
-          type="button"
+      {actionHref && (
+        <a
+          href={actionHref}
           className="dashboard-stat-action-btn"
-          onClick={onAction}
           aria-label={actionLabel}
           title={actionLabel}
         >
           Open compiler
           <i className="ti ti-arrow-up-right" aria-hidden="true" />
-        </button>
+        </a>
       )}
     </div>
   );
 }
 
-function ObjectiveRows({ rows, onOpenCompiler }) {
+function ObjectiveRows({ rows }) {
   if (rows.length === 0) {
     return <HelpText>No objectives match these filters. Clear the search or choose another status.</HelpText>;
   }
@@ -82,14 +82,13 @@ function ObjectiveRows({ rows, onOpenCompiler }) {
                   {objective.needsEvidence && <div className="objective-review-warning">Confident, no note yet</div>}
                 </td>
                 <td>
-                  <button
-                    type="button"
+                  <a
+                    href={compilerHref(row.eventId)}
                     className="breadcrumb-link"
-                    onClick={() => onOpenCompiler(row.eventId, objective.id)}
                     aria-label={`Open ${objective.label} in ${row.eventName} compiler`}
                   >
                     Open
-                  </button>
+                  </a>
                 </td>
               </tr>
             );
@@ -112,7 +111,6 @@ function ObjectiveReviewDialog({
   query,
   onQueryChange,
   onClose,
-  onOpenCompiler,
   openerRef
 }) {
   const dialogRef = useRef(null);
@@ -200,7 +198,7 @@ function ObjectiveReviewDialog({
           />
         </div>
 
-        <ObjectiveRows rows={rows} onOpenCompiler={onOpenCompiler} />
+        <ObjectiveRows rows={rows} />
       </section>
     </div>,
     document.body
@@ -212,7 +210,7 @@ function ObjectiveReviewDialog({
  * only the scoped compilers' saved sheets; an unreadable or stale sheet is
  * announced rather than reported as empty.
  */
-export default function DashboardTracker({ sources, onOpenCompiler }) {
+export default function DashboardTracker({ sources }) {
   const keys = useMemo(() => sources.map((source) => source.config.storageKey), [sources]);
   const keysSignature = keys.join('|');
   const [stored, setStored] = useState({});
@@ -285,7 +283,7 @@ export default function DashboardTracker({ sources, onOpenCompiler }) {
           label="Saved sheets"
           value={`${tracker.totals.savedSheets}/${tracker.totals.events}`}
           actionLabel="Open Chemistry Lab Reference and Study Compiler"
-          onAction={() => onOpenCompiler('chemlab')}
+          actionHref={compilerHref('chemlab')}
         />
       </div>
 
@@ -302,15 +300,14 @@ export default function DashboardTracker({ sources, onOpenCompiler }) {
                   {showEventTag && <span style={chipStyle}>{row.eventName}</span>}
                   {statusChip(row.objective.status)}
                 </div>
-                <button
-                  type="button"
+                <a
+                  href={compilerHref(row.eventId)}
                   className="breadcrumb-link dashboard-focus-open"
-                  onClick={() => onOpenCompiler(row.eventId, row.objective.id)}
                   aria-label={`Focus on ${row.objective.label} in ${row.eventName} compiler`}
                 >
                   Focus
                   <i className="ti ti-arrow-up-right" aria-hidden="true" />
-                </button>
+                </a>
               </li>
             ))}
           </ol>
@@ -338,7 +335,6 @@ export default function DashboardTracker({ sources, onOpenCompiler }) {
           query={query}
           onQueryChange={setQuery}
           onClose={closeReview}
-          onOpenCompiler={onOpenCompiler}
           openerRef={reviewButtonRef}
         />
       )}

@@ -1,0 +1,16 @@
+---
+import Layout from '../layouts/BaseLayout.astro';
+import App from '../App.jsx';
+import { dashboardHref } from '../routing/siteRoutes.js';
+
+const route = {
+  kind: 'dashboard',
+  path: dashboardHref(),
+  title: 'Dashboard · Olympiad Studio',
+  description: 'Your starred Science Olympiad events, tools, and study progress in one workbench.'
+};
+---
+
+<Layout title={route.title} description={route.description}>
+  <App client:load route={route} />
+</Layout>

@@ -35,12 +35,12 @@ test('the objective table is a real modal, not a permanent dashboard table', () 
   assert.match(tracker, /aria-modal="true"/);
   assert.match(tracker, /Review all objectives/);
   assert.match(tracker, /slice\(0, 4\)/);
-  assert.match(tracker, /onOpenCompiler\('chemlab'\)/);
+  assert.match(tracker, /href=\{compilerHref\(row\.eventId\)\}/);
 });
 
 test('the nav is constant, has a hover-free home link, and gates the profile menu to signed-in users', () => {
   assert.match(nav, /<a\s+className="app-nav-brand"/);
-  assert.match(nav, /onClick=\{handleHomeClick\}/);
+  assert.match(nav, /href=\{HOME_HREF\}/);
   assert.doesNotMatch(nav, /title="Landing page"/);
   assert.doesNotMatch(css, /\.app-nav-brand:hover/);
   assert.match(css, /\.app-nav \.app-nav-brand\s*\{[^}]*text-decoration:\s*none/);

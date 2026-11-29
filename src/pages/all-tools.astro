@@ -1,0 +1,16 @@
+---
+import Layout from '../layouts/BaseLayout.astro';
+import App from '../App.jsx';
+import { allToolsHref } from '../routing/siteRoutes.js';
+
+const route = {
+  kind: 'all-tools',
+  path: allToolsHref(),
+  title: 'All Tools · Olympiad Studio',
+  description: 'Browse every rule-grounded Science Olympiad prep tool in Olympiad Studio.'
+};
+---
+
+<Layout title={route.title} description={route.description}>
+  <App client:load route={route} />
+</Layout>

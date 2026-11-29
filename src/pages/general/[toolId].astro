@@ -1,0 +1,20 @@
+---
+import Layout from '../../layouts/BaseLayout.astro';
+import App from '../../App.jsx';
+import { GENERAL_TOOL_REGISTRY } from '../../components/general/generalToolRegistry.js';
+import { buildSiteRoutes, routesOfKind } from '../../routing/siteRoutes.js';
+
+export function getStaticPaths() {
+  const routes = routesOfKind(buildSiteRoutes({ generalToolRegistry: GENERAL_TOOL_REGISTRY }), 'general');
+  return routes.map((route) => ({
+    params: { toolId: route.toolId },
+    props: { route }
+  }));
+}
+
+const { route } = Astro.props;
+---
+
+<Layout title={route.title} description={route.description}>
+  <App client:load route={route} />
+</Layout>

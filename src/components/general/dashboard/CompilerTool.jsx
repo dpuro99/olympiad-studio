@@ -1,12 +1,14 @@
 import { EVENT_REGISTRY } from '../../events/registry.js';
 import { OBJECTIVE_TRACKER_SOURCES } from './objectiveTrackerSources.js';
+import { dashboardHref } from '../../../routing/siteRoutes.js';
 
 /**
  * One full-screen compiler surface for all six study events. The event
  * switcher changes only which config the shared compiler renders — it never
  * moves sheet data between events, because each config owns its own storage key.
+ * Changing the event navigates to that compiler's generated URL.
  */
-export default function CompilerTool({ eventId, onOpenCompiler, onBack }) {
+export default function CompilerTool({ eventId, onCompilerChange }) {
   const sources = OBJECTIVE_TRACKER_SOURCES;
   const currentId = sources.some((source) => source.eventId === eventId)
     ? eventId
@@ -33,7 +35,7 @@ export default function CompilerTool({ eventId, onOpenCompiler, onBack }) {
             <select
               id="compiler-event-select"
               value={currentId}
-              onChange={(event) => onOpenCompiler(event.target.value)}
+              onChange={(event) => onCompilerChange(event.target.value)}
             >
               {sources.map((source) => (
                 <option key={source.eventId} value={source.eventId}>{source.eventName}</option>
@@ -50,9 +52,9 @@ export default function CompilerTool({ eventId, onOpenCompiler, onBack }) {
           <i className="ti ti-alert-circle" aria-hidden="true" style={{ fontSize: 22, color: 'var(--color-text-warning)' }} />
           <strong>That compiler isn't available.</strong>
           <span>The event's compiler module could not be found in the registry.</span>
-          <button type="button" className="breadcrumb-link dashboard-inline-action" onClick={onBack}>
+          <a className="breadcrumb-link dashboard-inline-action" href={dashboardHref()}>
             Back to your page
-          </button>
+          </a>
         </div>
       )}
     </>

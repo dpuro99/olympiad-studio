@@ -8,7 +8,7 @@ The product should feel like a practical engineering workbench: clear about unit
 
 ## Current Scope
 
-- React 19 + Vite single-page application with local state navigation.
+- Astro static website with React 19 hydration islands and real generated URLs. `src/routing/siteRoutes.js` derives every page from the registries; navigation uses ordinary anchors with Astro `ClientRouter` page swaps, so deep links, refresh, and browser history work on GitHub Pages without an SPA route state.
 - Google sign-in uses Supabase Auth; Supabase is authentication-only. Practice tools persist explicitly in the user's browser (`localStorage`), never to a backend.
 - The registry includes eight Division C events and Write It, Do It B from the official 2027 event slate.
 - Official 2027 Division B/C manuals are stored in the locally ignored `rules/` directory; do not commit or deploy these PDFs.

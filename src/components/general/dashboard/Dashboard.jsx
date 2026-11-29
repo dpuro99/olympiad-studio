@@ -8,22 +8,14 @@ import DashboardTracker from './DashboardTracker.jsx';
 import EventPicker from './EventPicker.jsx';
 import EventToolSection from './EventToolSection.jsx';
 import GeneralToolSection from './GeneralToolSection.jsx';
+import { allToolsHref } from '../../../routing/siteRoutes.js';
 
 /**
  * The main workbench. Starred events' tools sit in the left column and the
- * read-only study-progress rollup sits in the right rail. The nav's only job
- * here is to get back; starring and tool selection both happen on this surface.
+ * read-only study-progress rollup sits in the right rail. Tool cards and page
+ * links are real anchors to generated pages.
  */
-export default function Dashboard({
-  profile,
-  profileError,
-  sources,
-  onStar,
-  onOpenModule,
-  onOpenGeneral,
-  onOpenCompiler,
-  onAllTools
-}) {
+export default function Dashboard({ profile, profileError, sources, onStar }) {
   const allIds = Object.keys(EVENT_REGISTRY);
   const starred = scopedEventIds(profile, allIds);
   const scopedSources = scopeSources(sources, starred);
@@ -41,10 +33,10 @@ export default function Dashboard({
         </div>
         <div className="dashboard-hero-actions">
           <EventPicker profile={profile} onStar={onStar} />
-          <button type="button" className="dashboard-hero-link" onClick={onAllTools}>
+          <a className="dashboard-hero-link" href={allToolsHref()}>
             All Tools
             <i className="ti ti-arrow-right" aria-hidden="true" />
-          </button>
+          </a>
         </div>
       </section>
 
@@ -62,10 +54,10 @@ export default function Dashboard({
             <p>
               Star an event to build your dashboard. Use <strong>Choose events</strong> above — its tools will appear here, grouped by event.
             </p>
-            <button type="button" className="dashboard-hero-link" onClick={onAllTools}>
+            <a className="dashboard-hero-link" href={allToolsHref()}>
               Browse every tool
               <i className="ti ti-arrow-right" aria-hidden="true" />
-            </button>
+            </a>
           </section>
         ) : (
           <div className="dashboard-event-sections">
@@ -76,18 +68,16 @@ export default function Dashboard({
                 event={EVENT_REGISTRY[eventId]}
                 starred
                 onStar={onStar}
-                onOpenModule={onOpenModule}
-                onOpenCompiler={onOpenCompiler}
               />
             ))}
           </div>
         )}
 
-        <GeneralToolSection tools={generalTools} onOpenGeneral={onOpenGeneral} />
+        <GeneralToolSection tools={generalTools} />
       </div>
 
       <aside className="dashboard-rail">
-        <DashboardTracker sources={scopedSources} onOpenCompiler={onOpenCompiler} />
+        <DashboardTracker sources={scopedSources} />
       </aside>
     </div>
   );

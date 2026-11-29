@@ -1,4 +1,5 @@
 import { ACTIVE_SEASON } from '../../seasons/manifest.js';
+import { dashboardHref } from '../../routing/siteRoutes.js';
 
 const LAUNCH_AREAS = [
   { key: 'calc', icon: 'ti-calculator', label: 'Calculators', about: 'Scores, geometry, circuits, chemistry, freshwater' },
@@ -50,8 +51,7 @@ function LaunchConstellation() {
   );
 }
 
-export default function LandingHome({ currentUser, onGoToDashboard, onGuestAccess }) {
-  const launch = () => (currentUser ? onGoToDashboard() : onGuestAccess());
+export default function LandingHome({ currentUser }) {
   const entryLabel = currentUser ? 'Open Dashboard' : 'Continue as guest';
   const mainAction = currentUser ? 'Open workspace' : 'Enter studio';
 
@@ -89,9 +89,9 @@ export default function LandingHome({ currentUser, onGoToDashboard, onGuestAcces
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
-            <button type="button" aria-label={entryLabel} onClick={launch} style={{ padding: '15px 26px', border: 'none', borderRadius: 999, background: 'var(--color-accent-primary)', color: 'var(--color-text-inverse)', fontSize: 16, fontWeight: 800, cursor: 'pointer', boxShadow: 'var(--shadow-md)' }}>
+            <a className="landing-primary-cta" href={dashboardHref()} aria-label={entryLabel} style={{ padding: '15px 26px', borderRadius: 999, background: 'var(--color-accent-primary)', color: 'var(--color-text-inverse)', fontSize: 16, fontWeight: 800, textDecoration: 'none', boxShadow: 'var(--shadow-md)' }}>
               {mainAction}
-            </button>
+            </a>
             <span style={{ fontSize: 13, color: 'var(--color-text-tertiary)' }}>No account required · your work stays in this browser</span>
           </div>
         </div>
@@ -122,9 +122,9 @@ export default function LandingHome({ currentUser, onGoToDashboard, onGuestAcces
             <i className="ti ti-shield-check" aria-hidden="true" style={{ color: 'var(--color-accent-primary)', fontSize: 18, flexShrink: 0, marginTop: 1 }} />
             <span><strong style={{ color: 'var(--color-text-primary)' }}>Grounded in the rules.</strong> Tools cite the official manual — verify details for your tournament.</span>
           </div>
-          <button type="button" aria-label="Enter the studio without signing in" onClick={launch} style={{ width: '100%', padding: '12px 14px', borderRadius: 'var(--radius-md)', border: '1px solid var(--color-border-secondary)', background: 'var(--color-background-secondary)', color: 'var(--color-text-primary)', fontSize: 14, fontWeight: 800, cursor: 'pointer' }}>
+          <a className="landing-secondary-cta" href={dashboardHref()} aria-label="Enter the studio without signing in" style={{ width: '100%', padding: '12px 14px', borderRadius: 'var(--radius-md)', border: '1px solid var(--color-border-secondary)', background: 'var(--color-background-secondary)', color: 'var(--color-text-primary)', fontSize: 14, fontWeight: 800, textAlign: 'center', textDecoration: 'none' }}>
             {entryLabel} →
-          </button>
+          </a>
         </div>
       </aside>
     </div>

@@ -1,10 +1,11 @@
 import { test, expect } from '@playwright/test';
 import {
-  BASE_PATH,
   COMPILER_FILE_STEMS,
   COMPILER_STORAGE_KEYS,
+  openDashboard,
+  openModule,
+  openUnknownRoute,
   SEASON_YEAR,
-  seedNavigation,
   trackConsoleIssues
 } from '../helpers.js';
 import { LEGACY_STORAGE_KEYS, storageKey } from '../../../src/seasons/storageKeys.js';
@@ -19,16 +20,12 @@ const OTHER_STORAGE_KEYS = [
   { eventId: 'rocksandminerals', moduleId: 'mineral-id-key', key: storageKey('rocksandminerals', 'specimen-cards') }
 ];
 
-async function gotoModule(page, { eventId, moduleId }) {
-  await seedNavigation(page, { eventId, moduleId });
-  await page.goto(BASE_PATH, { waitUntil: 'domcontentloaded' });
-  await page.waitForSelector('header', { timeout: 20_000 });
+async function gotoModule(page, route) {
+  return openModule(page, null, route);
 }
 
 test('theme changes rendered colors, not just the data-theme attribute', async ({ page }) => {
-  await seedNavigation(page, { theme: 'light' });
-  await page.goto(BASE_PATH, { waitUntil: 'domcontentloaded' });
-  await page.waitForSelector('header', { timeout: 20_000 });
+  await openDashboard(page, { theme: 'light' });
   const light = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
   await page.getByRole('button', { name: 'Switch to dark mode' }).click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
@@ -68,7 +65,7 @@ for (const { eventId, moduleId, key } of OTHER_STORAGE_KEYS) {
     await page.addInitScript((k) => localStorage.setItem(k, 'not json at all'), key);
     await gotoModule(page, { eventId, moduleId });
     await expect(page.getByRole('alert')).toBeVisible();
-    await expect(page.locator('h1')).toBeVisible();
+    await expect(page.locator('#main-content h1')).toBeVisible();
     expect(errors).toEqual([]);
   });
 }
@@ -87,12 +84,15 @@ test('reference compiler announces a sheet saved under another manual', async ({
   expect(errors).toEqual([]);
 });
 
-test('a corrupt navigation payload falls back to the landing view', async ({ page }) => {
-  const errors = trackConsoleIssues(page);
-  await page.addInitScript(() => sessionStorage.setItem('olympiad-studio-navigation', '{ broken'));
-  await page.goto(BASE_PATH, { waitUntil: 'domcontentloaded' });
-  await expect(page.getByRole('button', { name: 'Continue as guest' })).toBeVisible({ timeout: 20_000 });
-  expect(errors).toEqual([]);
+test('an unknown route renders the real not-found page without crashing', async ({ page }) => {
+  const errors = await openUnknownRoute(page, '404');
+  await expect(page).toHaveURL(/\/olympiad-studio\/404\/?$/);
+  await expect(page.getByRole('heading', { name: 'Page not found', level: 2 })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Go to Dashboard' })).toBeVisible();
+  // Navigating to a missing document is a 404 by design; only the browser's
+  // generic message for that document response is expected noise here.
+  const unexpected = errors.filter((error) => !/console\.error: Failed to load resource: the server responded with a status of 404\b/.test(error));
+  expect(unexpected).toEqual([]);
 });
 
 test('cancelling the clear dialog keeps authored reference blocks', async ({ page }) => {

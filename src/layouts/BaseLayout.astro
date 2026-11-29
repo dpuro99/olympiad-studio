@@ -1,0 +1,42 @@
+---
+import { ClientRouter } from 'astro:transitions';
+import '../index.css';
+
+const { title, description } = Astro.props;
+const canonical = new URL(Astro.url.pathname, Astro.site).href;
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <link rel="canonical" href={canonical} />
+    <link rel="icon" type="image/png" sizes="50x50" href={`${import.meta.env.BASE_URL}favicon.png`} />
+    <ClientRouter />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.49.0/dist/tabler-icons.min.css" />
+    <script is:inline>
+      function applySavedTheme() {
+        try {
+          var savedTheme = window.localStorage.getItem('olympiad-studio-theme');
+          document.documentElement.setAttribute('data-theme', savedTheme === 'dark' ? 'dark' : 'light');
+        } catch {
+          document.documentElement.setAttribute('data-theme', 'light');
+        }
+      }
+      applySavedTheme();
+      // ClientRouter swaps <html> attributes from the incoming document, whose
+      // inline scripts are not re-executed. Reapply the browser's theme after
+      // each swap so a client-side navigation cannot flash the light theme.
+      document.addEventListener('astro:after-swap', applySavedTheme);
+    </script>
+  </head>
+  <body>
+    <slot />
+  </body>
+</html>

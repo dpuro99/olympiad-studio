@@ -1,11 +1,9 @@
-import { useState, useEffect, useCallback, useRef, Suspense } from 'react';
-import { AnimatePresence } from 'framer-motion';
+import { useState, useEffect, useMemo, useRef, useSyncExternalStore, Suspense } from 'react';
 import { supabase } from './supabaseClient';
 import { trackEvent, trackPageView } from './analytics';
 import LandingHome from './components/general/LandingHome';
 import AppNav from './components/general/AppNav';
 import AuthRequired from './components/general/AuthRequired';
-import PageTransition from './PageTransition';
 import { EVENT_REGISTRY } from './components/events/registry.js';
 import { GENERAL_TOOL_REGISTRY } from './components/general/generalToolRegistry.js';
 import { OBJECTIVE_TRACKER_SOURCES } from './components/general/dashboard/objectiveTrackerSources.js';
@@ -13,98 +11,207 @@ import Dashboard from './components/general/dashboard/Dashboard.jsx';
 import AllTools from './components/general/dashboard/AllTools.jsx';
 import CompilerTool from './components/general/dashboard/CompilerTool.jsx';
 import { loadProfile, saveProfile } from './components/general/dashboard/profileStore.js';
-import { setDisplayName, setLevel, toggleStar } from './components/general/dashboard/profileUtils.js';
+import { normalizeProfile, setDisplayName, setLevel, toggleStar } from './components/general/dashboard/profileUtils.js';
 import ConfirmDialog from './components/general/ui/ConfirmDialog.jsx';
+import { homeHref, dashboardHref, allToolsHref, compilerHref, notFoundHref } from './routing/siteRoutes.js';
 
-const NAVIGATION_STORAGE_KEY = 'olympiad-studio-navigation';
+const THEME_KEY = 'olympiad-studio-theme';
 const VALID_EVENT_IDS = Object.keys(EVENT_REGISTRY);
 const VALID_GENERAL_TOOL_IDS = Object.keys(GENERAL_TOOL_REGISTRY);
 const STUDY_EVENT_IDS = OBJECTIVE_TRACKER_SOURCES.map((source) => source.eventId);
-const VALID_PAGES = ['dashboard', 'all-tools'];
 
-function getStoredNavigation() {
+// React hydrates Astro's prerendered HTML, so the first render must use the
+// server snapshot. useSyncExternalStore then adopts the browser snapshot after
+// hydration without an early-update warning or a hydration mismatch.
+const SERVER_PROFILE_SNAPSHOT = JSON.stringify({
+  profile: normalizeProfile(null, VALID_EVENT_IDS),
+  error: null
+});
+let profileSnapshotCache;
+const profileListeners = new Set();
+
+function subscribeProfile(listener) {
+  profileListeners.add(listener);
+  return () => profileListeners.delete(listener);
+}
+
+function getProfileSnapshot() {
+  if (profileSnapshotCache === undefined) {
+    profileSnapshotCache = typeof window === 'undefined'
+      ? SERVER_PROFILE_SNAPSHOT
+      : JSON.stringify(loadProfile(VALID_EVENT_IDS));
+  }
+  return profileSnapshotCache;
+}
+
+function getServerProfileSnapshot() {
+  return SERVER_PROFILE_SNAPSHOT;
+}
+
+function commitProfile(next) {
+  profileSnapshotCache = JSON.stringify(next);
+  saveProfile(next.profile);
+  profileListeners.forEach((listener) => listener());
+}
+
+let themeSnapshotCache;
+const themeListeners = new Set();
+
+function subscribeTheme(listener) {
+  themeListeners.add(listener);
+  return () => themeListeners.delete(listener);
+}
+
+function getThemeSnapshot() {
+  if (themeSnapshotCache === undefined) {
+    try {
+      themeSnapshotCache = typeof window === 'undefined'
+        ? 'light'
+        : window.localStorage.getItem(THEME_KEY) === 'dark' ? 'dark' : 'light';
+    } catch {
+      themeSnapshotCache = 'light';
+    }
+  }
+  return themeSnapshotCache;
+}
+
+function getServerThemeSnapshot() {
+  return 'light';
+}
+
+function commitTheme(next) {
+  themeSnapshotCache = next;
   try {
-    const storedNavigation = JSON.parse(sessionStorage.getItem(NAVIGATION_STORAGE_KEY));
-    if (!storedNavigation || typeof storedNavigation !== 'object') return {};
-    return storedNavigation;
+    window.localStorage.setItem(THEME_KEY, next);
   } catch {
-    return {};
+    // A blocked store only loses the preference; the toggle still works.
   }
+  themeListeners.forEach((listener) => listener());
 }
 
-function validActiveTool(raw) {
-  if (!raw || typeof raw !== 'object') return null;
-  if (raw.kind === 'compiler') {
-    return STUDY_EVENT_IDS.includes(raw.eventId)
-      ? { kind: 'compiler', eventId: raw.eventId }
-      : null;
-  }
-  if (raw.kind === 'general') {
-    return VALID_GENERAL_TOOL_IDS.includes(raw.toolId)
-      ? { kind: 'general', toolId: raw.toolId }
-      : null;
-  }
-  if (raw.kind === 'module') {
-    const module = EVENT_REGISTRY[raw.eventId]?.modules.find((item) => item.id === raw.moduleId);
-    return module ? { kind: 'module', eventId: raw.eventId, moduleId: raw.moduleId } : null;
-  }
-  return null;
+function findModule(eventId, moduleId) {
+  return EVENT_REGISTRY[eventId]?.modules.find((item) => item.id === moduleId) || null;
 }
 
-export default function App() {
-  const storedNavigation = getStoredNavigation();
-  const storedGuestAccess = storedNavigation.isGuest === true;
+// A generic silhouette of a tool panel. It reserves the main content area so a
+// slow lazy chunk does not collapse the page into a spinner before the real
+// tool arrives.
+function ToolSkeleton() {
+  return (
+    <div className="tool-skeleton" aria-hidden="true">
+      <div className="tool-skeleton-heading" />
+      <div className="tool-skeleton-layout">
+        <div className="tool-skeleton-panel tool-skeleton-panel-main">
+          <span className="tool-skeleton-line tool-skeleton-line-wide" />
+          <span className="tool-skeleton-line" />
+          <span className="tool-skeleton-line tool-skeleton-line-short" />
+          <div className="tool-skeleton-graph" />
+        </div>
+        <div className="tool-skeleton-panel tool-skeleton-panel-side">
+          <span className="tool-skeleton-line tool-skeleton-line-medium" />
+          <span className="tool-skeleton-line" />
+          <span className="tool-skeleton-line tool-skeleton-line-short" />
+          <span className="tool-skeleton-line" />
+        </div>
+      </div>
+    </div>
+  );
+}
 
-  // Profile is local-first so guests get a persistent set of starred events.
-  // A corrupt or blocked store is reported, never silently turned into "no stars".
-  const [profileState, setProfileState] = useState(() => {
-    const loaded = loadProfile(VALID_EVENT_IDS);
-    return { profile: loaded.profile, error: loaded.error };
-  });
+// Lazy tool chunks usually resolve from cache. Delay the fallback briefly so a
+// normal page switch does not flash loading UI for a chunk that is already
+// available.
+function DelayedToolLoader() {
+  const [visible, setVisible] = useState(false);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setVisible(true), 160);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  if (!visible) return null;
+
+  return (
+    <div className="tool-loading" role="status" aria-live="polite" aria-busy="true" aria-label="Loading tool">
+      <ToolSkeleton />
+      <span className="sr-only">Loading tool…</span>
+    </div>
+  );
+}
+
+/**
+ * Astro passes one serializable route per generated HTML page. Validation lives
+ * here so a stale or edited URL still renders an honest message instead of a
+ * blank shell; navigation itself always uses generated anchor URLs.
+ */
+function normalizeRoute(raw) {
+  const route = raw && typeof raw === 'object' ? raw : { kind: 'landing', path: homeHref() };
+
+  if (route.kind === 'compiler') {
+    const eventId = STUDY_EVENT_IDS.includes(route.eventId) ? route.eventId : STUDY_EVENT_IDS[0];
+    return { kind: 'compiler', eventId, path: route.path || compilerHref(eventId) };
+  }
+  if (route.kind === 'module') {
+    const module = findModule(route.eventId, route.moduleId);
+    return module
+      ? route
+      : { kind: 'missing', label: route.moduleId || 'tool', path: route.path || dashboardHref() };
+  }
+  if (route.kind === 'general') {
+    return VALID_GENERAL_TOOL_IDS.includes(route.toolId)
+      ? route
+      : { kind: 'missing', label: route.toolId || 'tool', path: route.path || dashboardHref() };
+  }
+  if (['landing', 'dashboard', 'all-tools', 'not-found'].includes(route.kind)) return route;
+  return { kind: 'not-found', path: notFoundHref() };
+}
+
+
+export default function App({ route: rawRoute }) {
+  const route = normalizeRoute(rawRoute);
+  const showLanding = route.kind === 'landing';
+  const showNotFound = route.kind === 'not-found';
+  const page = route.kind === 'all-tools' ? 'all-tools' : 'dashboard';
+
+  // Profile and theme stay browser-local; a denied or corrupt store is reported
+  // rather than silently presented as "no work saved".
+  const profileSnapshot = useSyncExternalStore(
+    subscribeProfile,
+    getProfileSnapshot,
+    getServerProfileSnapshot
+  );
+  const profileState = useMemo(() => JSON.parse(profileSnapshot), [profileSnapshot]);
   const profile = profileState.profile;
-
-  const [theme, setTheme] = useState(storedNavigation.theme || 'light');
+  const theme = useSyncExternalStore(subscribeTheme, getThemeSnapshot, getServerThemeSnapshot);
   const [currentUser, setCurrentUser] = useState(null);
-  const [isGuest, setIsGuest] = useState(storedGuestAccess);
   const [authLoading, setAuthLoading] = useState(false);
-  const [loading, setLoading] = useState(true);
-  const [currentView, setCurrentView] = useState(storedNavigation.currentView || 'landing');
-  const [page, setPage] = useState(VALID_PAGES.includes(storedNavigation.page) ? storedNavigation.page : 'dashboard');
-  const [activeTool, setActiveTool] = useState(() => validActiveTool(storedNavigation.activeTool));
+  const [sessionPending, setSessionPending] = useState(true);
+  // Lazy tools resolve on the client but only render a fallback on the server.
+  // Hold them back for one tick so hydration sees the same tree the server sent.
+  const [clientToolsReady, setClientToolsReady] = useState(false);
   const [starRequest, setStarRequest] = useState(null);
   const starOpenerRef = useRef(null);
 
-  const activeModule = activeTool?.kind === 'module'
-    ? EVENT_REGISTRY[activeTool.eventId]?.modules.find((item) => item.id === activeTool.moduleId)
-    : null;
-  const activeGeneralTool = activeTool?.kind === 'general'
-    ? GENERAL_TOOL_REGISTRY[activeTool.toolId]
-    : null;
-  const activeToolLabel = activeTool?.kind === 'compiler'
+  const activeModule = route.kind === 'module' ? findModule(route.eventId, route.moduleId) : null;
+  const activeGeneralTool = route.kind === 'general' ? GENERAL_TOOL_REGISTRY[route.toolId] : null;
+  const activeToolLabel = route.kind === 'compiler'
     ? 'Reference & Study Compiler'
-    : activeGeneralTool?.label || activeModule?.label || null;
+    : route.kind === 'missing'
+      ? 'Tool unavailable'
+      : activeGeneralTool?.label || activeModule?.label || null;
+  const activeTool = Boolean(activeModule || activeGeneralTool || activeToolLabel);
 
-  const showLanding = currentView === 'landing' || (!currentUser && !isGuest);
-
-  const virtualPage = showLanding
-    ? ''
-    : activeTool?.kind === 'compiler'
-      ? `/compiler/${encodeURIComponent(activeTool.eventId)}`
-      : activeGeneralTool
-        ? `/general/${encodeURIComponent(activeTool.toolId)}`
-        : activeModule
-          ? `/events/${encodeURIComponent(activeTool.eventId)}/${encodeURIComponent(activeTool.moduleId)}`
-          : page === 'all-tools' ? '/all-tools' : '/dashboard';
-  const analyticsPage = `${import.meta.env.BASE_URL.replace(/\/$/, '')}${virtualPage || '/'}`;
+  const analyticsPage = route.path || homeHref();
   const analyticsPageTitle = activeToolLabel || (page === 'all-tools' ? 'All Tools' : 'Dashboard');
 
   useEffect(() => {
-    if (!loading) trackPageView(analyticsPage, analyticsPageTitle);
-  }, [analyticsPage, analyticsPageTitle, loading]);
+    trackPageView(analyticsPage, analyticsPageTitle);
+  }, [analyticsPage, analyticsPageTitle]);
 
-  // Scroll depth on the document: the workspace scrolls the page, not a pane.
+  // Scroll depth on the document: every page is its own document now, so the
+  // milestones reset on each generated route.
   useEffect(() => {
-    if (loading || virtualPage === '') return undefined;
+    if (showLanding || showNotFound) return undefined;
     const milestones = new Set();
     const handleScroll = () => {
       const scrollable = document.documentElement.scrollHeight - window.innerHeight;
@@ -120,36 +227,24 @@ export default function App() {
     window.addEventListener('scroll', handleScroll, { passive: true });
     handleScroll();
     return () => window.removeEventListener('scroll', handleScroll);
-  }, [analyticsPage, loading, virtualPage]);
+  }, [analyticsPage, showLanding, showNotFound]);
 
   useEffect(() => {
-    document.documentElement.setAttribute('data-theme', theme);
-  }, [theme]);
+    // Astro's generated shell is visible before React attaches handlers. The
+    // browser harness waits for this marker so a click cannot be swallowed by
+    // the gap between document paint and hydration.
+    document.documentElement.dataset.appHydrated = 'true';
+    const timer = window.setTimeout(() => setClientToolsReady(true), 0);
+    return () => window.clearTimeout(timer);
+  }, []);
 
-  useEffect(() => {
-    saveProfile(profile);
-  }, [profile]);
-
-  useEffect(() => {
-    sessionStorage.setItem(NAVIGATION_STORAGE_KEY, JSON.stringify({
-      currentView,
-      isGuest,
-      theme,
-      page,
-      activeTool
-    }));
-  }, [currentView, isGuest, theme, page, activeTool]);
-
-  // Listen to Supabase Session and state changes
   useEffect(() => {
     let isMounted = true;
 
     const finishInit = (session) => {
       if (!isMounted) return;
       setCurrentUser(session?.user || null);
-      setIsGuest(session?.user ? false : storedGuestAccess);
-      if (session?.user) setCurrentView('dashboard');
-      setLoading(false);
+      setSessionPending(false);
     };
 
     supabase.auth.getSession()
@@ -162,25 +257,22 @@ export default function App() {
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
       if (!isMounted) return;
       setCurrentUser(session?.user || null);
-      setIsGuest(session?.user || event === 'SIGNED_OUT' ? false : storedGuestAccess);
-      if (session?.user) setCurrentView('dashboard');
-      if (event === 'SIGNED_IN') trackEvent('login_success', { method: 'google' });
+      if (session?.user && event === 'SIGNED_IN') trackEvent('login_success', { method: 'google' });
       if (event === 'SIGNED_OUT') trackEvent('logout');
-      setLoading(false);
+      setSessionPending(false);
     });
 
     return () => {
       isMounted = false;
       subscription.unsubscribe();
     };
-  }, [storedGuestAccess]);
+  }, []);
 
   const toggleTheme = () => {
-    setTheme((prev) => {
-      const nextTheme = prev === 'dark' ? 'light' : 'dark';
-      trackEvent('theme_toggle', { theme: nextTheme });
-      return nextTheme;
-    });
+    const nextTheme = theme === 'dark' ? 'light' : 'dark';
+    trackEvent('theme_toggle', { theme: nextTheme });
+    commitTheme(nextTheme);
+    document.documentElement.setAttribute('data-theme', nextTheme);
   };
 
   const handleGoogleLogin = async () => {
@@ -206,28 +298,17 @@ export default function App() {
 
   const handleLogout = async () => {
     await supabase.auth.signOut();
-    sessionStorage.removeItem(NAVIGATION_STORAGE_KEY);
-    setCurrentView('landing');
-    setIsGuest(false);
-    setActiveTool(null);
-    setPage('dashboard');
-    // The profile is browser-local and survives sign-out by design.
-  };
-
-  const handleGuestAccess = () => {
-    trackEvent('guest_access');
-    setIsGuest(true);
-    setCurrentView('dashboard');
+    window.location.assign(homeHref());
   };
 
   const updateProfile = (updater) => {
-    setProfileState((prev) => ({
-      ...prev,
-      profile: typeof updater === 'function' ? updater(prev.profile) : updater
-    }));
+    commitProfile({
+      ...profileState,
+      profile: typeof updater === 'function' ? updater(profileState.profile) : updater
+    });
   };
 
-  const closeStarRequest = useCallback(() => setStarRequest(null), []);
+  const closeStarRequest = () => setStarRequest(null);
 
   const handleStar = (eventId) => {
     starOpenerRef.current = document.activeElement;
@@ -253,144 +334,77 @@ export default function App() {
     });
   };
 
-  // Navigation is two pages plus a tool overlay. The nav is visible on the
-  // landing page too, so its page buttons admit a guest before switching pages.
-  const enterWorkspace = () => {
-    if (!currentUser && !isGuest) {
-      trackEvent('guest_access');
-      setIsGuest(true);
-    }
-    setCurrentView('dashboard');
-  };
-  const goDashboard = () => {
-    enterWorkspace();
-    setPage('dashboard');
-    setActiveTool(null);
-  };
-  const goAllTools = () => {
-    enterWorkspace();
-    setPage('all-tools');
-    setActiveTool(null);
-  };
-  const goHome = () => {
-    setCurrentView('landing');
-    setActiveTool(null);
-    setPage('dashboard');
-  };
-  const closeTool = () => setActiveTool(null);
-
-  // Compilers are one full-screen tool; the tracker and event tools deep-link
-  // into it with an event id. The compiler owns the sheet and any selection.
-  const openCompiler = (eventId, objectiveId) => {
+  // The compiler's event switch is a navigation action: each compiler event has
+  // its own generated URL, so changing it must produce browser history.
+  const handleCompilerChange = (eventId) => {
     const resolved = STUDY_EVENT_IDS.includes(eventId) ? eventId : STUDY_EVENT_IDS[0];
     trackEvent('module_opened', {
       event_id: resolved,
       module_id: `${resolved}-reference-compiler`,
       module_name: 'Reference & Study Compiler',
-      from: 'dashboard',
-      objective_id: objectiveId
+      from: 'compiler'
     });
-    setActiveTool({ kind: 'compiler', eventId: resolved });
+    window.location.assign(compilerHref(resolved));
   };
 
-  const openModule = (eventId, moduleId) => {
-    const module = EVENT_REGISTRY[eventId]?.modules.find((item) => item.id === moduleId);
-    trackEvent('module_opened', {
-      event_id: eventId,
-      module_id: moduleId,
-      module_name: module?.label,
-      category: module?.cat,
-      from: 'dashboard'
-    });
-    setActiveTool({ kind: 'module', eventId, moduleId });
-  };
-
-  const openGeneralTool = (toolId) => {
-    const tool = GENERAL_TOOL_REGISTRY[toolId];
-    trackEvent('module_opened', {
-      event_id: 'general',
-      module_id: toolId,
-      module_name: tool?.label,
-      category: tool?.cat,
-      from: page
-    });
-    setActiveTool({ kind: 'general', toolId });
-  };
-
-  if (loading) {
-    return (
-      <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '100vh', backgroundColor: 'var(--color-background-primary)', color: 'var(--color-text-secondary)', fontFamily: 'var(--font-sans)', fontSize: 14 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <span style={{ width: 8, height: 8, borderRadius: '50%', background: 'var(--color-accent-primary)', display: 'inline-block', animation: 'pulse 1.5s ease-in-out infinite' }}></span>
-          Loading Olympiad Studio...
-        </div>
+  const renderAuthGate = (mod) => sessionPending
+    ? (
+      <div className="dashboard-empty" role="status">
+        <i className="ti ti-loader" aria-hidden="true" style={{ fontSize: 22, color: 'var(--color-text-warning)' }} />
+        <span>Checking your session…</span>
       </div>
-    );
-  }
-
-  const landingContent = (
-    <LandingHome
-      currentUser={currentUser}
-      onGoToDashboard={() => setCurrentView('dashboard')}
-      onGuestAccess={handleGuestAccess}
-    />
-  );
+    )
+    : <AuthRequired mod={mod} onLogin={handleGoogleLogin} />;
 
   let RenderComponent;
-  if (activeGeneralTool) {
-    if (isGuest && activeGeneralTool.requiresAuth) {
-      RenderComponent = <AuthRequired mod={activeGeneralTool} onLogin={handleGoogleLogin} />;
+  if (showNotFound) {
+    RenderComponent = (
+      <section className="dashboard-empty dashboard-onboard" aria-labelledby="not-found-heading">
+        <span className="onboard-icon" aria-hidden="true"><i className="ti ti-map-pin-off" /></span>
+        <h2 id="not-found-heading">Page not found</h2>
+        <p>That URL isn't part of Olympiad Studio. Head back to your dashboard to pick a tool.</p>
+        <a className="dashboard-hero-link" href={dashboardHref()}>
+          Go to Dashboard
+          <i className="ti ti-arrow-right" aria-hidden="true" />
+        </a>
+      </section>
+    );
+  } else if (activeGeneralTool) {
+    if (!clientToolsReady) {
+      RenderComponent = null;
+    } else if (!currentUser && activeGeneralTool.requiresAuth) {
+      RenderComponent = renderAuthGate(activeGeneralTool);
     } else {
       const Component = activeGeneralTool.component;
       RenderComponent = <Component mod={activeGeneralTool} />;
     }
-  } else if (activeTool?.kind === 'compiler') {
+  } else if (route.kind === 'compiler') {
     RenderComponent = (
-      <CompilerTool
-        eventId={activeTool.eventId}
-        onOpenCompiler={openCompiler}
-        onBack={closeTool}
-      />
+      <CompilerTool eventId={route.eventId} onCompilerChange={handleCompilerChange} />
     );
   } else if (activeModule) {
-    if (isGuest && activeModule.requiresAuth) {
-      RenderComponent = <AuthRequired mod={activeModule} onLogin={handleGoogleLogin} />;
+    if (!clientToolsReady) {
+      RenderComponent = null;
+    } else if (!currentUser && activeModule.requiresAuth) {
+      RenderComponent = renderAuthGate(activeModule);
     } else {
       const Component = activeModule.component;
       RenderComponent = <Component mod={activeModule} />;
     }
-  } else if (activeTool) {
+  } else if (route.kind === 'missing') {
     RenderComponent = (
       <div className="dashboard-empty" role="alert">
         <i className="ti ti-alert-circle" aria-hidden="true" style={{ fontSize: 22, color: 'var(--color-text-warning)' }} />
         <strong>That tool isn't available.</strong>
-        <span>The tool "{activeTool.moduleId || activeTool.toolId || 'requested'}" is no longer registered. Choose another from your dashboard.</span>
-        <button type="button" className="breadcrumb-link dashboard-inline-action" onClick={closeTool}>Back to your page</button>
+        <span>The tool "{route.label || 'requested'}" is no longer registered. Choose another from your dashboard.</span>
+        <a className="breadcrumb-link dashboard-inline-action" href={dashboardHref()}>Back to your page</a>
       </div>
     );
   } else if (page === 'all-tools') {
-    RenderComponent = (
-      <AllTools
-        profile={profile}
-        onStar={handleStar}
-        onOpenModule={openModule}
-        onOpenGeneral={openGeneralTool}
-        onOpenCompiler={openCompiler}
-        onDashboard={goDashboard}
-      />
-    );
+    RenderComponent = <AllTools profile={profile} onStar={handleStar} />;
   } else {
     RenderComponent = (
-      <Dashboard
-        profile={profile}
-        profileError={profileState.error}
-        sources={OBJECTIVE_TRACKER_SOURCES}
-        onStar={handleStar}
-        onOpenModule={openModule}
-        onOpenGeneral={openGeneralTool}
-        onOpenCompiler={openCompiler}
-        onAllTools={goAllTools}
-      />
+      <Dashboard profile={profile} profileError={profileState.error} sources={OBJECTIVE_TRACKER_SOURCES} onStar={handleStar} />
     );
   }
 
@@ -400,26 +414,9 @@ export default function App() {
         {!showLanding && activeToolLabel && (
           <h1 className="dashboard-title dashboard-tool-title" style={{ marginBottom: 18 }}>{activeToolLabel}</h1>
         )}
-        <AnimatePresence mode="wait" initial={false}>
-          <PageTransition key={showLanding
-            ? 'landing'
-            : `${page}-${activeTool
-              ? activeTool.kind === 'general'
-                ? `general-${activeTool.toolId}`
-                : `${activeTool.kind}-${activeTool.eventId}${activeTool.moduleId || ''}`
-              : 'page'}`}>
-            <Suspense fallback={
-              <div style={{ display: 'grid', placeItems: 'center', minHeight: 260, padding: 24, color: 'var(--color-text-tertiary)', fontFamily: 'var(--font-sans)' }}>
-                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 14, textAlign: 'center' }}>
-                  <div style={{ width: 40, height: 40, borderRadius: '50%', border: '3px solid var(--color-border-tertiary)', borderTopColor: 'var(--color-accent-primary)', animation: 'spin 1s linear infinite' }} aria-hidden="true"></div>
-                  <span style={{ fontSize: 14, color: 'var(--color-text-secondary)' }}>Loading tool…</span>
-                </div>
-              </div>
-            }>
-              {RenderComponent}
-            </Suspense>
-          </PageTransition>
-        </AnimatePresence>
+        <Suspense fallback={<DelayedToolLoader />}>
+          {RenderComponent}
+        </Suspense>
       </main>
     </div>
   );
@@ -435,19 +432,15 @@ export default function App() {
         page={page}
         profile={profile}
         activeToolLabel={activeToolLabel}
-        onDashboard={goDashboard}
-        onAllTools={goAllTools}
-        onCloseTool={closeTool}
+        dashboardHref={dashboardHref()}
+        allToolsHref={allToolsHref()}
         onProfileChange={handleProfileChange}
         onLogin={handleGoogleLogin}
         onLogout={handleLogout}
-        onHome={goHome}
       />
-      <AnimatePresence mode="wait">
-        <PageTransition key={showLanding ? 'landing' : 'dashboard'}>
-          {showLanding ? landingContent : dashboardContent}
-        </PageTransition>
-      </AnimatePresence>
+      {showLanding
+        ? <LandingHome currentUser={currentUser} />
+        : dashboardContent}
       {starRequest && (
         <ConfirmDialog
           title={starRequest.isStarred

@@ -3,14 +3,16 @@ import Logo from './Logo';
 import GoogleMark from './nav/GoogleMark.jsx';
 import ProfileMenu from './nav/ProfileMenu.jsx';
 import { ACTIVE_SEASON } from '../../seasons/manifest.js';
+import { homeHref } from '../../routing/siteRoutes.js';
 
 const PAGE_LABELS = { dashboard: 'Dashboard', 'all-tools': 'All Tools' };
-const HOME_HREF = import.meta.env.BASE_URL || '/';
+const HOME_HREF = homeHref();
 
 /**
- * The one persistent chrome band. Every view gets the same controls in the
- * same order; only the breadcrumb appears while a tool is open. Guests get a
- * primary sign-in button, and signed-in users get the single profile menu.
+ * The one persistent chrome band. Every generated page gets the same controls
+ * in the same order; only the breadcrumb appears while a tool is open. All
+ * navigation here is a real anchor, so back/forward and refresh are browser
+ * behaviour rather than component state.
  */
 export default function AppNav({
   currentUser,
@@ -20,26 +22,15 @@ export default function AppNav({
   page,
   profile,
   activeToolLabel,
-  onDashboard,
-  onAllTools,
-  onCloseTool,
+  dashboardHref,
+  allToolsHref,
   onProfileChange,
   onLogin,
   onLogout,
-  onHome,
 }) {
   const themeLabel = theme === 'dark' ? 'light' : 'dark';
   const pageLabel = PAGE_LABELS[page] || PAGE_LABELS.dashboard;
   const showTrail = Boolean(activeToolLabel);
-  const backKey = 'page';
-
-  // A plain left-click navigates in-app; modified clicks keep native link
-  // behaviour (open in new tab, copy address, …) from the same href.
-  const handleHomeClick = (event) => {
-    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    event.preventDefault();
-    onHome();
-  };
 
   return (
     <header className="app-nav">
@@ -47,7 +38,6 @@ export default function AppNav({
         <a
           className="app-nav-brand"
           href={HOME_HREF}
-          onClick={handleHomeClick}
           aria-label="Olympiad Studio home"
         >
           <Logo compact />
@@ -56,19 +46,15 @@ export default function AppNav({
         {showTrail && (
           <nav className="app-nav-trail" aria-label="Breadcrumb">
             {[
-              { key: backKey, label: pageLabel, onClick: onCloseTool },
+              { key: 'page', label: pageLabel, href: dashboardHref },
               { key: 'tool', label: activeToolLabel, current: true }
             ].map((crumb, index) => (
               <Fragment key={crumb.key}>
                 {index > 0 && <span className="app-nav-sep" aria-hidden="true">/</span>}
-                {crumb.onClick && !crumb.current ? (
-                  <button
-                    type="button"
-                    className={`app-nav-crumb${crumb.key === backKey ? ' app-nav-crumb-back' : ''}`}
-                    onClick={crumb.onClick}
-                  >
+                {crumb.href ? (
+                  <a className="app-nav-crumb app-nav-crumb-back" href={crumb.href}>
                     {crumb.label}
-                  </button>
+                  </a>
                 ) : (
                   <span className="app-nav-current" aria-current={crumb.current ? 'page' : undefined}>
                     {crumb.label}
@@ -81,22 +67,20 @@ export default function AppNav({
 
         <div className="app-nav-actions">
           <nav className="app-nav-pages" aria-label="Workspace pages">
-            <button
-              type="button"
+            <a
               className="app-nav-page"
+              href={dashboardHref}
               aria-current={!activeToolLabel && page === 'dashboard' ? 'page' : undefined}
-              onClick={onDashboard}
             >
               Dashboard
-            </button>
-            <button
-              type="button"
+            </a>
+            <a
               className="app-nav-page"
+              href={allToolsHref}
               aria-current={!activeToolLabel && page === 'all-tools' ? 'page' : undefined}
-              onClick={onAllTools}
             >
               All Tools
-            </button>
+            </a>
           </nav>
           <span className="app-nav-season" title={ACTIVE_SEASON.manualLabel}>
             {ACTIVE_SEASON.year}

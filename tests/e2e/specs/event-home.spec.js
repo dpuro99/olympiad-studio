@@ -3,30 +3,19 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  BASE_PATH,
   captureSnapshot,
   expectNoHorizontalOverflow,
   expectUniqueHeadingNames,
-  seedNavigation,
-  SHELL_READY_TIMEOUT,
-  trackConsoleIssues
+  openAllTools
 } from '../helpers.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const appMap = JSON.parse(readFileSync(path.join(here, '../app-map.json'), 'utf8'));
 
-async function openAllTools(page, eventId) {
-  const errors = trackConsoleIssues(page);
-  await seedNavigation(page, { eventId });
-  await page.goto(BASE_PATH, { waitUntil: 'domcontentloaded' });
-  await page.waitForSelector('.dashboard-shell', { timeout: SHELL_READY_TIMEOUT });
-  return errors;
-}
-
 const sectionFor = (page, eventId) => page.locator(`.event-section[aria-labelledby="event-${eventId}-heading"]`);
 
 test('All Tools shows an event section with its rule summary and tools in journey order', async ({ page }, testInfo) => {
-  const errors = await openAllTools(page, 'ev');
+  const errors = await openAllTools(page);
 
   await expect(page.getByRole('heading', { name: 'All Tools', level: 1 })).toBeVisible();
   const section = sectionFor(page, 'ev');
@@ -54,16 +43,15 @@ test('All Tools shows an event section with its rule summary and tools in journe
   await expect(tools.nth(3)).toContainText('Kit & Program Compliance');
 
   await captureSnapshot(page, testInfo, 'all_tools_ev');
-  await page.getByRole('button', { name: 'Open Score Calculator' }).click();
+  await page.getByRole('link', { name: 'Open Score Calculator' }).click();
+  await expect(page).toHaveURL(/\/olympiad-studio\/events\/ev\/score\/?$/);
   await expect(page.getByRole('heading', { name: 'Score Calculator', level: 1 }))
     .toBeVisible({ timeout: 20_000 });
   expect(errors).toEqual([]);
 });
 
 test('All Tools lists every registered event and every one of its tools', async ({ page }) => {
-  await seedNavigation(page, { page: 'all-tools' });
-  await page.goto(BASE_PATH, { waitUntil: 'domcontentloaded' });
-  await page.waitForSelector('.dashboard-shell', { timeout: SHELL_READY_TIMEOUT });
+  await openAllTools(page);
 
   for (const event of appMap.events) {
     const section = sectionFor(page, event.code);
@@ -73,7 +61,7 @@ test('All Tools lists every registered event and every one of its tools', async 
     const toolButtons = section.locator('.dashboard-tool-card');
     await expect(toolButtons).toHaveCount(event.modules.length);
     for (const module of event.modules) {
-      await expect(section.getByRole('button', { name: `Open ${module.label}` })).toBeVisible();
+      await expect(section.getByRole('link', { name: `Open ${module.label}` })).toBeVisible();
     }
   }
 });
@@ -82,11 +70,9 @@ test('event sections fit a 375px phone and follow the theme tokens', async ({ br
   const readColors = async (theme) => {
     const context = await browser.newContext({ viewport: { width: 375, height: 812 } });
     const page = await context.newPage();
-    const errors = await openAllTools(page, 'rocksandminerals');
+    const errors = await openAllTools(page, { theme });
     await page.emulateMedia({ colorScheme: theme });
-    await page.evaluate((nextTheme) => {
-      document.documentElement.setAttribute('data-theme', nextTheme);
-    }, theme);
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
     await expectNoHorizontalOverflow(page, 375);
     const colors = await page.evaluate(() => ({
       page: getComputedStyle(document.body).backgroundColor,

@@ -1,0 +1,20 @@
+---
+import Layout from '../../../layouts/BaseLayout.astro';
+import App from '../../../App.jsx';
+import { EVENT_REGISTRY } from '../../../components/events/registry.js';
+import { buildSiteRoutes, routesOfKind } from '../../../routing/siteRoutes.js';
+
+export function getStaticPaths() {
+  const routes = routesOfKind(buildSiteRoutes({ eventRegistry: EVENT_REGISTRY }), 'module');
+  return routes.map((route) => ({
+    params: { eventId: route.eventId, moduleId: route.moduleId },
+    props: { route }
+  }));
+}
+
+const { route } = Astro.props;
+---
+
+<Layout title={route.title} description={route.description}>
+  <App client:load route={route} />
+</Layout>

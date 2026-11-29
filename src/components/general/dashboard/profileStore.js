@@ -5,6 +5,11 @@
 import { DEFAULT_PROFILE, PROFILE_KEY, normalizeProfile } from './profileUtils.js';
 
 export function loadProfile(validIds = []) {
+  // Astro prerenders the React island, so the first client render must match the
+  // server's empty profile exactly. Browser state is read after hydration.
+  if (typeof window === 'undefined') {
+    return { profile: normalizeProfile(null, validIds), error: null };
+  }
   try {
     const raw = window.localStorage.getItem(PROFILE_KEY);
     if (raw === null) return { profile: normalizeProfile(null, validIds), error: null };

@@ -236,6 +236,7 @@ a:hover {
   font: inherit;
   color: var(--color-text-tertiary);
   border-radius: 4px;
+  text-decoration: none;
   transition: color var(--transition-fast);
 }
 .breadcrumb-link:hover {
@@ -365,11 +366,13 @@ select {
   color: var(--color-text-tertiary);
   border-radius: 4px;
   white-space: nowrap;
+  text-decoration: none;
   transition: color var(--transition-fast);
 }
 
 .app-nav-crumb:hover {
   color: var(--color-accent-primary);
+  text-decoration: none;
 }
 
 .app-nav-current {
@@ -478,12 +481,14 @@ select {
   color: var(--color-text-secondary);
   font: 600 12px var(--font-sans);
   white-space: nowrap;
+  text-decoration: none;
   cursor: pointer;
   transition: color var(--transition-fast), background var(--transition-fast);
 }
 
 .app-nav-page:hover {
   color: var(--color-text-primary);
+  text-decoration: none;
 }
 
 .app-nav-page[aria-current='page'] {
@@ -672,6 +677,7 @@ select {
 
 .dashboard-stat-action-btn:hover {
   color: var(--color-accent-hover);
+  text-decoration: none;
 }
 
 .dashboard-stat-action-btn:focus-visible {
@@ -1076,6 +1082,7 @@ select {
   color: var(--color-text-primary);
   font: 600 12.5px var(--font-sans);
   white-space: nowrap;
+  text-decoration: none;
   cursor: pointer;
   transition: border-color var(--transition-fast), color var(--transition-fast);
 }
@@ -1083,11 +1090,19 @@ select {
 .dashboard-hero-link:hover {
   border-color: var(--color-accent-primary);
   color: var(--color-accent-primary);
+  text-decoration: none;
 }
 
 .dashboard-hero-link:focus-visible {
   outline: 2px solid var(--color-accent-primary);
   outline-offset: 2px;
+}
+
+/* Landing CTAs are coloured buttons rendered as anchors; hover should not
+   switch them to the global link underline. */
+.landing-primary-cta:hover,
+.landing-secondary-cta:hover {
+  text-decoration: none;
 }
 
 .dashboard-tool-title {
@@ -2169,12 +2184,15 @@ select {
 .module-card {
   font: inherit;
   text-align: left;
+  text-decoration: none;
+  color: inherit;
   transition: transform var(--transition-base), box-shadow var(--transition-base), border-color var(--transition-base);
 }
 
 .module-card:hover,
 .module-card:focus-visible {
   border-color: var(--color-accent-primary) !important;
+  text-decoration: none;
   transform: translateY(-1px);
   box-shadow: var(--shadow-sm);
 }
@@ -2492,6 +2510,113 @@ select {
 @keyframes pulse {
   0%, 100% { opacity: 1; transform: scale(1); }
   50% { opacity: 0.5; transform: scale(0.85); }
+}
+
+.tool-loading {
+  display: flex;
+  justify-content: center;
+  width: 100%;
+  min-height: clamp(320px, 52vh, 520px);
+  padding: 24px 0;
+  font-family: var(--font-sans);
+}
+
+.tool-skeleton {
+  display: grid;
+  align-content: start;
+  gap: 18px;
+  width: min(100%, 1020px);
+}
+
+.tool-skeleton-heading,
+.tool-skeleton-line,
+.tool-skeleton-graph {
+  position: relative;
+  overflow: hidden;
+  background: var(--color-border-tertiary);
+}
+
+.tool-skeleton-heading {
+  width: min(40%, 280px);
+  height: 26px;
+  border-radius: var(--radius-md);
+}
+
+.tool-skeleton-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(220px, 1fr);
+  gap: 18px;
+}
+
+.tool-skeleton-panel {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  padding: 20px;
+  border: 1px solid var(--color-border-tertiary);
+  border-radius: var(--radius-lg);
+  background: var(--color-background-secondary);
+}
+
+.tool-skeleton-line {
+  height: 12px;
+  border-radius: 999px;
+}
+
+.tool-skeleton-line-wide { width: 82%; }
+.tool-skeleton-line-medium { width: 68%; }
+.tool-skeleton-line-short { width: 46%; }
+
+.tool-skeleton-graph {
+  min-height: 150px;
+  border: 1px solid var(--color-border-tertiary);
+  border-radius: var(--radius-md);
+  background: var(--color-background-hover);
+}
+
+.tool-skeleton-heading::after,
+.tool-skeleton-line::after,
+.tool-skeleton-graph::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(90deg, transparent, var(--color-background-primary), transparent);
+  animation: skeleton-shimmer 1.4s ease-in-out infinite;
+}
+
+@keyframes skeleton-shimmer {
+  100% { transform: translateX(100%); }
+}
+
+/* Astro ClientRouter: keep generated pages, but make the swap quiet. */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 180ms;
+  animation-timing-function: ease;
+}
+
+@media (max-width: 720px) {
+  .tool-skeleton-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .tool-skeleton-graph {
+    min-height: 110px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation-duration: 1ms;
+  }
+
+  .tool-skeleton-heading::after,
+  .tool-skeleton-line::after,
+  .tool-skeleton-graph::after {
+    animation: none;
+  }
 }
 
 /* 9. Circuit Lab */

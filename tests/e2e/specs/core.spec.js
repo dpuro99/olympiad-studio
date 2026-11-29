@@ -3,17 +3,19 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  BASE_PATH,
   captureSnapshot,
   confirmStar,
   expectModuleRendered,
   expectNoHorizontalOverflow,
+  guestEntryLink,
+  guestEntryLinks,
+  openDashboard,
   openGeneralTool,
+  openLanding,
   openModule,
   SEASON_YEAR,
-  seedNavigation,
   SHELL_READY_TIMEOUT,
-  trackConsoleIssues
+  THEME_KEY
 } from '../helpers.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -37,30 +39,27 @@ const appMap = {
 };
 
 test('landing page loads and a guest can enter from the landing view', async ({ page }, testInfo) => {
-  const errors = trackConsoleIssues(page);
-  await page.goto(BASE_PATH, { waitUntil: 'domcontentloaded' });
+  const errors = await openLanding(page);
   await expect(page.getByText('Olympiad Studio').first()).toBeVisible({ timeout: SHELL_READY_TIMEOUT });
-  await page.getByRole('button', { name: 'Continue as guest' }).click();
+  await expect(guestEntryLinks(page)).toHaveCount(2);
+  await guestEntryLink(page).click();
+  await expect(page).toHaveURL(/\/olympiad-studio\/dashboard\/?$/);
   await page.waitForSelector('.dashboard-shell', { timeout: SHELL_READY_TIMEOUT });
   await captureSnapshot(page, testInfo, 'landing_guest_entry');
   expect(errors).toEqual([]);
 });
 
 test('guest can star an event on the dashboard and open one of its tools', async ({ page }, testInfo) => {
-  const errors = trackConsoleIssues(page);
-  await seedNavigation(page, {});
-  await page.goto(BASE_PATH, { waitUntil: 'domcontentloaded' });
-  await page.waitForSelector('.dashboard-shell', { timeout: SHELL_READY_TIMEOUT });
+  const errors = await openDashboard(page);
   // The empty profile offers the Choose events dropdown on the Dashboard.
   await page.getByRole('button', { name: /^Choose events/ }).click();
   const picker = page.getByRole('dialog', { name: 'Choose events' });
   await picker.getByRole('button', { name: 'Star Electric Vehicle' }).click();
   await confirmStar(page);
   await page.keyboard.press('Escape');
-  await expect(page.getByRole('button', { name: 'Open Score Calculator' })).toBeVisible();
-  await page.getByRole('button', { name: 'Open Score Calculator' }).click();
-  // The exiting dashboard overlaps the lazy module shell for one transition
-  // frame, so locate the heading by name rather than assuming a single <h1>.
+  await expect(page.getByRole('link', { name: 'Open Score Calculator' })).toBeVisible();
+  await page.getByRole('link', { name: 'Open Score Calculator' }).click();
+  await expect(page).toHaveURL(/\/olympiad-studio\/events\/ev\/score\/?$/);
   await expect(page.getByRole('heading', { name: 'Score Calculator', level: 1 }))
     .toBeVisible({ timeout: 20_000 });
   await expect(page.getByText('Electric Vehicle score calculator')).toBeVisible();
@@ -69,13 +68,16 @@ test('guest can star an event on the dashboard and open one of its tools', async
 });
 
 test('theme toggle flips the data-theme attribute and persists', async ({ page }) => {
-  await seedNavigation(page, { theme: 'dark' });
-  await page.goto(BASE_PATH, { waitUntil: 'domcontentloaded' });
-  await page.waitForSelector('header', { timeout: SHELL_READY_TIMEOUT });
+  await openDashboard(page, { theme: 'dark' });
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await expect.poll(() => page.evaluate((key) => localStorage.getItem(key), THEME_KEY)).toBe('dark');
   await page.getByRole('button', { name: 'Switch to light mode' }).click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  await expect.poll(() => page.evaluate((key) => localStorage.getItem(key), THEME_KEY)).toBe('light');
   await page.getByRole('button', { name: 'Switch to dark mode' }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('header', { timeout: SHELL_READY_TIMEOUT });
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
 });
 
@@ -98,10 +100,7 @@ for (const event of appMap.events) {
     test(`${event.code}/${module.id} fits a 375px phone viewport`, async ({ browser }) => {
       const context = await browser.newContext({ viewport: { width: 375, height: 812 } });
       const page = await context.newPage();
-      const errors = trackConsoleIssues(page);
-      await seedNavigation(page, { eventId: event.code, moduleId: module.id });
-      await page.goto(BASE_PATH, { waitUntil: 'domcontentloaded' });
-      await page.waitForSelector('header', { timeout: SHELL_READY_TIMEOUT });
+      const errors = await openModule(page, null, { eventId: event.code, moduleId: module.id });
       await expectModuleRendered(page, { label: module.label, expectText: module.expectText });
       await expectNoHorizontalOverflow(page, 375);
       await page.screenshot({ path: `test-results/screenshots/mobile_${event.code}_${module.id}.png`, fullPage: true });
@@ -122,10 +121,7 @@ for (const tool of appMap.generalTools) {
   test(`general/${tool.id} fits a 375px phone viewport`, async ({ browser }) => {
     const context = await browser.newContext({ viewport: { width: 375, height: 812 } });
     const page = await context.newPage();
-    const errors = trackConsoleIssues(page);
-    await seedNavigation(page, { generalToolId: tool.id });
-    await page.goto(BASE_PATH, { waitUntil: 'domcontentloaded' });
-    await page.waitForSelector('header', { timeout: SHELL_READY_TIMEOUT });
+    const errors = await openGeneralTool(page, { toolId: tool.id });
     await expectModuleRendered(page, { label: tool.label, expectText: tool.expectText });
     await expectNoHorizontalOverflow(page, 375);
     await page.screenshot({ path: `test-results/screenshots/mobile_general_${tool.id}.png`, fullPage: true });
@@ -138,8 +134,7 @@ test('dashboard shell spans the full viewport at desktop and phone widths', asyn
   for (const width of [721, 720, 375]) {
     const context = await browser.newContext({ viewport: { width, height: 812 } });
     const page = await context.newPage();
-    await seedNavigation(page, {});
-    await page.goto(BASE_PATH, { waitUntil: 'domcontentloaded' });
+    await openDashboard(page);
     await page.waitForSelector('.dashboard-shell', { timeout: SHELL_READY_TIMEOUT });
     const shellWidth = await page.locator('.dashboard-shell').evaluate((el) => el.getBoundingClientRect().width);
     expect(shellWidth, `dashboard shell is full width at ${width}px`).toBeGreaterThanOrEqual(width - 1);
@@ -151,10 +146,7 @@ test('dashboard shell spans the full viewport at desktop and phone widths', asyn
 test('EV score calculator stays usable on a narrow phone viewport', async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 375, height: 812 } });
   const page = await context.newPage();
-  const errors = trackConsoleIssues(page);
-  await seedNavigation(page, { eventId: 'ev', moduleId: 'score' });
-  await page.goto(BASE_PATH, { waitUntil: 'domcontentloaded' });
-  await page.waitForSelector('header', { timeout: SHELL_READY_TIMEOUT });
+  const errors = await openModule(page, null, { eventId: 'ev', moduleId: 'score' });
   await expect(page.getByText('Electric Vehicle score calculator')).toBeVisible();
   const { scrollWidth } = await page.evaluate(() => ({
     scrollWidth: document.documentElement.scrollWidth

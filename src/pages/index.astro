@@ -1,0 +1,16 @@
+---
+import Layout from '../layouts/BaseLayout.astro';
+import App from '../App.jsx';
+import { homeHref } from '../routing/siteRoutes.js';
+
+const route = {
+  kind: 'landing',
+  path: homeHref(),
+  title: 'Olympiad Studio',
+  description: 'Rule-grounded Science Olympiad prep tools, practice logs, drills, and reference builders.'
+};
+---
+
+<Layout title={route.title} description={route.description}>
+  <App client:load route={route} />
+</Layout>

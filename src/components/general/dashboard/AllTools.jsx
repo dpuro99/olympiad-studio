@@ -9,13 +9,14 @@ import {
   catalogCounts,
   filterCatalog
 } from './catalogUtils.js';
+import { dashboardHref } from '../../../routing/siteRoutes.js';
 
 /**
  * The catalog page: a persistent filter rail beside the full event feed.
  * Filtering still runs over the same registry data; the sidebar only changes
  * which journeys are passed to the shared event section.
  */
-export default function AllTools({ profile, onStar, onOpenModule, onOpenGeneral, onOpenCompiler, onDashboard }) {
+export default function AllTools({ profile, onStar }) {
   const [query, setQuery] = useState('');
   const [scope, setScope] = useState('all');
   const [toolType, setToolType] = useState('all');
@@ -228,10 +229,10 @@ export default function AllTools({ profile, onStar, onOpenModule, onOpenGeneral,
               <i className="ti ti-filter" aria-hidden="true" />
               Filters
             </button>
-            <button type="button" className="dashboard-hero-link catalog-back" onClick={onDashboard}>
+            <a className="dashboard-hero-link catalog-back" href={dashboardHref()}>
               <i className="ti ti-arrow-left" aria-hidden="true" />
               Dashboard
-            </button>
+            </a>
           </div>
         </header>
 
@@ -242,7 +243,6 @@ export default function AllTools({ profile, onStar, onOpenModule, onOpenGeneral,
                 key="general"
                 tools={section.tools}
                 catalog
-                onOpenGeneral={onOpenGeneral}
               />
             ) : (
               <EventToolSection
@@ -253,8 +253,6 @@ export default function AllTools({ profile, onStar, onOpenModule, onOpenGeneral,
                 catalog
                 starred={profile.starredEventIds.includes(section.eventId)}
                 onStar={onStar}
-                onOpenModule={onOpenModule}
-                onOpenCompiler={onOpenCompiler}
               />
             ))}
           </div>

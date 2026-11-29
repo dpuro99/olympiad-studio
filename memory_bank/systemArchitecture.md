@@ -2,24 +2,24 @@
 
 ## Application Flow
 
-`src/App.jsx` is the application controller. It manages:
+`src/App.jsx` is the React island hydrated on every generated Astro page. It manages:
 
-- theme state and synchronization to `document.documentElement[data-theme]`;
-- Supabase session initialization and auth-state subscriptions;
-- the public landing view versus the authenticated/guest workspace;
+- theme state and synchronization to `document.documentElement[data-theme]`, using `useSyncExternalStore` server snapshots so prerendered HTML hydrates before the saved browser preference is adopted;
+- Supabase session initialization and auth-state subscriptions, with `sessionPending` shown only inside a genuinely gated `AuthRequired` view — the app shell never waits for `getSession()`;
+- the serializable `route` prop from Astro (`landing`, `dashboard`, `all-tools`, `module`, `compiler`, `general`, `not-found`); it never owns navigation state;
 - a browser-local **profile** (`{ displayName, level, starredEventIds }`) that decides which events appear on the Dashboard;
-- `page` (`'dashboard' | 'all-tools'`) and `activeTool` (`{ kind: 'compiler', eventId }` or `{ kind: 'module', eventId, moduleId }`) as local navigation state.
+- a one-client-tick `clientToolsReady` gate so lazy tool components hydrate the same tree the server rendered.
 
-There is no router, global app sidebar, lobby, field guide or separate multi-event page. The only sidebar is All Tools' local filter rail. Navigation is entirely local state with two full-screen pages:
+Astro generates one HTML document per registry route; every link is an ordinary generated anchor. `ClientRouter` swaps same-origin pages with a short fade, while deep links, refresh and browser history still work as real documents. `transition:persist` and `transition:persist-props` are deliberately absent: each swap must receive the incoming page's `route` prop. There is no SPA router, global app sidebar, lobby, field guide or separate multi-event page. The only sidebar is All Tools' local filter rail.
 
-1. **Dashboard** (`page === 'dashboard'`) — a two-column body with starred events' tool sections (`buildJourney(event)` order) in the left main column and the read-only "Study progress" tracker in a right rail. Below 1040 px the rail stacks after the tools. The compiler is not promoted to a dashboard card; it stays a normal tool inside study-event sections.
-2. **All Tools** (`page === 'all-tools'`) — every registered event and every tool, grouped the same way, whether or not the event is starred. A 300 px sticky white filter rail (`Filter Tools`: live event/tool count, `Reset`, stacked search / division-scope / tool-type controls, bottom `Clear all filters`) sits beside a warm off-white feed holding only the title, subtitle and back link. Below 1024 px the rail becomes a slide-over drawer behind a `Filters` button with focus managed into and back out of it.
+1. **Dashboard** (`/dashboard/`) — a two-column body with starred events' tool sections (`buildJourney(event)` order) in the left main column and the read-only "Study progress" tracker in a right rail. Below 1040 px the rail stacks after the tools. The compiler is not promoted to a dashboard card; it stays a normal tool inside study-event sections.
+2. **All Tools** (`/all-tools/`) — every registered event and every tool, grouped the same way, whether or not the event is starred. A 300 px sticky white filter rail (`Filter Tools`: live event/tool count, `Reset`, stacked search / division-scope / tool-type controls, bottom `Clear all filters`) sits beside a warm off-white feed holding only the title, subtitle and back link. Below 1024 px the rail becomes a slide-over drawer behind a `Filters` button with focus managed into and back out of it.
 
-Opening a tool overlays the current page; closing it returns to that page. Event selection is not navigation state — it is the profile's star list.
+Tool pages are generated documents (`/events/:eventId/:moduleId`, `/compiler/:eventId`, `/general/:toolId`), not overlays in React state. Event selection is not navigation state — it is the profile's star list.
 
 ## App Shell
 
-- `src/components/general/AppNav.jsx` is the one persistent sticky top bar with the same controls on every view (landing, Dashboard, All Tools, tool overlays): a hover-free brand home link, `Workspace pages` buttons (Dashboard / All Tools), a breadcrumb/back crumb **only while a tool is open**, a standalone season chip, one 36px control row, and the only theme toggle. Guests get one solid primary `Sign in with Google` button; the `Profile: …` popover (`NavPopover.jsx`) mounts only when `currentUser` exists and holds profile fields + `Log out`. Clicking a page button from landing admits a guest via `enterWorkspace()`. There is deliberately no event picker in the nav; `NavPopover.jsx` also backs the in-page `EventPicker.jsx`.
+- `src/components/general/AppNav.jsx` is the one persistent sticky top bar with the same controls on every generated page: a hover-free brand home link, `Workspace pages` links (Dashboard / All Tools), a breadcrumb/back crumb **only while a tool page is open**, a standalone season chip, one 36px control row, and the only theme toggle. Guests get one solid primary `Sign in` button; the `Profile: …` popover (`NavPopover.jsx`) mounts only when `currentUser` exists and holds profile fields + `Log out`. The landing page links are ordinary generated anchors, so a guest reaches the workspace by navigating to `/dashboard/` or `/all-tools/`. There is deliberately no event picker in the nav; `NavPopover.jsx` also backs the in-page `EventPicker.jsx`.
 - The nav is a normal-flow `position: sticky` `<header className="app-nav">`, not `position: fixed`, so document scrolling is untouched and the print sheet (`.reference-print-area`) can never be clipped by it. `@media print` hides only `.app-nav` and `.skip-link`.
 - `App.jsx` renders the nav outside `AnimatePresence`, then either `LandingHome` or one `.dashboard-shell` containing a single `<main id="main-content" className="dashboard-content">`. A skip link precedes the nav. `Dashboard.jsx`, `AllTools.jsx` and `CompilerTool.jsx` render content only — they never create their own shell.
 - `dashboard/EventPicker.jsx` lives in the Dashboard hero. Its `Choose events (n)` panel lists `My Events` and `All events` with `Star`/`Unstar` buttons; `AllTools.jsx` repeats the same toggle on each event section. Starring adds an event to the profile and copies its tools onto the Dashboard; unstarring removes them there but never from All Tools. The profile persists through `profileStore.js`.

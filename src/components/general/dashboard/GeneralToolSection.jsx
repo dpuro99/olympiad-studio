@@ -1,11 +1,12 @@
 import { normalizeStage, stageMeta } from '../stages.js';
+import { generalToolHref } from '../../../routing/siteRoutes.js';
 
 /**
  * Cross-event tools are a normal section on both workspace pages. They have no
  * star control: starring belongs to events in Choose events, not to tools that
- * are available to every student.
+ * are available to every student. Each card links to its generated page.
  */
-export default function GeneralToolSection({ tools, onOpenGeneral, catalog = false }) {
+export default function GeneralToolSection({ tools, catalog = false }) {
   if (!tools?.length) return null;
 
   return (
@@ -28,11 +29,10 @@ export default function GeneralToolSection({ tools, onOpenGeneral, catalog = fal
           const stageId = normalizeStage(tool.stage);
           const stage = stageMeta(stageId);
           return (
-            <button
-              type="button"
+            <a
+              href={generalToolHref(tool.id)}
               key={tool.id}
               className={`module-card dashboard-tool-card${catalog ? ' catalog-tool-card' : ''}`}
-              onClick={() => onOpenGeneral(tool.id)}
               aria-label={`Open ${tool.label}`}
             >
               <span className="dashboard-tool-name">
@@ -46,7 +46,7 @@ export default function GeneralToolSection({ tools, onOpenGeneral, catalog = fal
                 </span>
                 {!tool.live && <span className="catalog-planned">Coming Soon</span>}
               </span>
-            </button>
+            </a>
           );
         })}
       </div>

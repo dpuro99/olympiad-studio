@@ -1,5 +1,6 @@
 import { ACTIVE_SEASON } from '../../../seasons/manifest.js';
 import { buildJourney } from '../journeyUtils.js';
+import { compilerHref, moduleHref } from '../../../routing/siteRoutes.js';
 
 const COMPILER_SUFFIX = '-reference-compiler';
 
@@ -12,28 +13,25 @@ function EventLink({ href, icon, children }) {
   );
 }
 
+function toolHref(eventId, moduleId) {
+  return moduleId.endsWith(COMPILER_SUFFIX) ? compilerHref(eventId) : moduleHref(eventId, moduleId);
+}
+
 /**
  * One starred event's tools on the dashboard (or one event on All Tools).
  * Purely presentational: ordering comes from the registry's journey and every
- * tool is a plain button, so nothing here gates access to a tool.
+ * tool is a real link to its generated page, so nothing gates access.
  */
 export default function EventToolSection({
   eventId,
   event,
   starred = true,
   onStar,
-  onOpenModule,
-  onOpenCompiler,
   steps,
   catalog = false
 }) {
   // All Tools passes its filtered journey; the Dashboard builds its own.
   const journey = Array.isArray(steps) ? steps : buildJourney(event);
-
-  const openTool = (step) => {
-    if (step.id.endsWith(COMPILER_SUFFIX)) onOpenCompiler(eventId);
-    else onOpenModule(eventId, step.id);
-  };
 
   const eventLinks = (
     <div className="dashboard-event-links event-section-links">
@@ -93,11 +91,10 @@ export default function EventToolSection({
       {journey.length > 0 ? (
         <div className="dashboard-grid">
           {journey.map((step) => (
-            <button
-              type="button"
+            <a
+              href={toolHref(eventId, step.id)}
               key={step.id}
               className={`module-card dashboard-tool-card${catalog ? ' catalog-tool-card' : ''}`}
-              onClick={() => openTool(step)}
               aria-label={`Open ${step.module.label}`}
             >
               <span className="dashboard-tool-name">
@@ -111,7 +108,7 @@ export default function EventToolSection({
                 </span>
                 {!step.live && <span className="catalog-planned">Coming Soon</span>}
               </span>
-            </button>
+            </a>
           ))}
         </div>
       ) : (

@@ -1,7 +1,13 @@
 # Active Context
 
-## Current Focus (2026-11-26)
-**Direction reset (2026-11-26): David asked to go back to the phased plan.** UI polish on the nav/rail/stars is complete, verified, and committed locally as `6a7a9f0`; no further nav changes are in scope. Phase 3 items 1–4 (EV compliance, Boomilever compliance, Circuit Lab hands-on simulator, Objective Tracker folded into the Dashboard) are complete, and **Phase 3 item 5 — Generic Event Timer — is built and verified but uncommitted**. The clean baseline exists; commits remain ask-first and nothing has been pushed since `1ee53d6`.
+## Current Focus (2026-11-29)
+**Phase 3.6 navigation is complete and fully verified.** David approved removing the full-screen loading flash after the Astro migration, then chose a small tool-shaped skeleton for genuinely delayed lazy chunks. `src/layouts/BaseLayout.astro` mounts Astro `ClientRouter` with an `astro:after-swap` theme reapply; `src/index.css` adds a 180 ms fade plus reduced-motion handling and the two-panel skeleton/shimmer. `src/App.jsx` no longer waits on `supabase.auth.getSession()` — the generated route renders immediately, profile/theme read through `useSyncExternalStore` server snapshots, `clientToolsReady` holds lazy tools for one client tick, and `DelayedToolLoader` shows a labelled `role="status"`/`aria-busy` skeleton only after 160 ms for a genuinely delayed chunk (auth gating remains separate). `transition:persist`/`transition:persist-props` are not used so the incoming page's `route` prop always updates. Final gates: `npm test` 306/306, `npm run lint` clean, `npm run build` 38 pages, fresh-server `CI=1 npm run test:e2e -- --reporter=line` 163/163; `AUDIT.md` refreshed. The migration, smoothing and skeleton are committed and pushed to `origin/main` on 2026-11-29; no PR or deploy was requested. Ask before any further git action.
+
+## Prior Focus (2026-11-27)
+**Phase 3.6 static-site migration is complete and fully verified.** `src/routing/siteRoutes.js` generates every route from the event/general registries; `src/pages/**` emits real HTML documents (38 pages in the current build); `src/App.jsx` receives a serializable `route` prop and no longer owns navigation state; all navigation affordances are anchors with real URLs, deep links, refresh, and browser history. Compiler modules use canonical `/compiler/:eventId`; `/404` is a generated page. `sessionStorage['olympiad-studio-navigation']` is gone, and the e2e harness now visits real URLs and asserts canonical metadata. Supabase client creation is deferred and guests get inert auth reads when secrets are absent. The earlier migration sweep was 161/161; the final navigation-smoothing sweep is 162/162 above.
+
+## Prior Focus (2026-11-26)
+**Direction reset (2026-11-26): David asked to go back to the phased plan.** UI polish on the nav/rail/stars is complete, verified, and committed locally as `6a7a9f0`; no further nav changes are in scope. Phase 3 items 1–4 (EV compliance, Boomilever compliance, Circuit Lab hands-on simulator, Objective Tracker folded into the Dashboard) are complete, and **Phase 3 item 5 — Generic Event Timer — was built, verified, and committed locally as `5b79c03`**. Phase 3 exits there; commits remain ask-first and nothing has been pushed since `1ee53d6`.
 
 **Generic Event Timer (built, verified, uncommitted).** The first *general* cross-event tool, in its own `generalToolRegistry.js` (never a fake event in `EVENT_REGISTRY`) and wired through `activeTool.kind === 'general'` in `App.jsx`. Pure season-free `genericTimerUtils.js` (7 unit cases) owns duration parsing/formatting, remaining/elapsed math, preset normalization and WIDI phase derivation; lazy `GenericEventTimer.jsx` renders a live total countdown, a WIDI writing→building phase strip with the manual citation under the clock, EV 8:00 and Boomilever 6:00 presets, and a custom mm:ss interval labelled practice-only. All preset lengths derive from the owning event season files through new `src/seasons/2027/general.js` (Boomilever's verified 6:00 was promoted from manual text into `src/seasons/2027/boomilever.js`), so a manual revision changes one source. Session-only (no persistence), start/pause/reset, no invented rules. `GeneralToolSection.jsx` renders the tool on Dashboard and All Tools with no star control; catalog counts it as a tool, not an event, in All Divisions scope only. E2E uses a top-level `generalTools` inventory with drift test, `openGeneralTool` helper, render + 375 px coverage in `core.spec.js`, and 4 interactive flows in new `general.spec.js`. Gates: `npm test` 301/301, lint clean, build passed (>600 kB advisory; lazy chunk 5.54 kB), `git diff --check` clean, focused Playwright core 73/73 and general 4/4. Phase 3 exits on the local commit; no commit, push, PR or deploy has been authorized for the timer.
 
@@ -50,7 +56,7 @@
 
 ## Active Decisions
 - "Warm Workshop" direction: approachable/warm, not robotic/computery; accent moved to `--color-accent-primary` (amber) while semantic `--color-text-info` remains available.
-- Registry, local-state navigation, formulas, storage keys, and module contracts must not change.
+- Registry, generated Astro routes/real anchors, formulas, storage keys, and module contracts must not change.
 - Backward-compat CSS aliases added to avoid breaking event tools that still reference `--border-radius-*`.
 
 ## Blockers / Uncertainties
@@ -70,7 +76,7 @@
 - `PropertyForm.jsx` (shared R&M): grouped fields into collapsible sections for less visual clutter.
 - Earlier this pass: `src/components/general/Home.jsx` event cards show ready-tool previews with clearer ARIA labels; `EventRulesOverview.jsx` and shared `ReferenceCompiler.jsx` (all 6 event compilers) shed robotic mono for sans styling; reference compiler primary actions use Citrus accent; `.breadcrumb-link` hover styling, Citrus `::selection`, `button:disabled` state added to `src/index.css`.
 
-## Next Steps (2026-11-26)
-1. The nav/dashboard cleanup is committed locally as `6a7a9f0`; the verified Generic Event Timer work is **uncommitted**. Do **not** commit, push, open a PR, or deploy without a new explicit ask.
-2. On approval, commit the timer as the Phase 3 exit; then run a fresh full Playwright sweep with `CI=1` (stop any stale project Vite server first) and refresh `AUDIT.md`. The last full sweep (150/150) predates the final nav label/underline fix and the timer.
-3. Phase 2 status audit is complete (no spec/registry drift); keep statuses current as later phases land.
+## Next Steps (2026-11-29)
+1. The nav/dashboard cleanup (`6a7a9f0`), the Generic Event Timer (`5b79c03`) and the Phase 3.6 migration, navigation smoothing and delayed tool skeleton are all committed and pushed to `origin/main`; no PR or deploy was requested. Do **not** push or deploy again without a new explicit ask.
+2. No further verification is needed unless files change after the 163/163 sweep.
+3. Resume the roadmap at Phase 4 (backend data phase) only when explicitly requested; keep Phase 2 status and generated-route guards current as later phases land.

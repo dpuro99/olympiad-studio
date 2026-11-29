@@ -5,8 +5,13 @@ import {
   confirmStar,
   expectNoHorizontalOverflow,
   expectStarConfirmation,
+  guestEntryLink,
+  guestEntryLinks,
+  openAllTools,
+  openCompiler,
+  openDashboard,
+  openLanding,
   openModule,
-  seedNavigation,
   SHELL_READY_TIMEOUT
 } from '../helpers.js';
 
@@ -18,7 +23,7 @@ async function chooseEvents(page) {
 test.describe('persistent top navigation', () => {
   test('the same bar frames the landing page with one sign-in button', async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto(BASE_PATH, { waitUntil: 'domcontentloaded' });
+    await openLanding(page);
 
     const nav = page.locator('header.app-nav');
     await expect(nav).toBeVisible();
@@ -36,7 +41,7 @@ test.describe('persistent top navigation', () => {
     await expect(signIn).toHaveClass(/app-nav-btn-primary/);
     await expect(signIn).toContainText('Sign in');
     await expect(page.getByRole('button', { name: /^Profile: / })).toHaveCount(0);
-    await expect(page.getByRole('button', { name: 'Continue as guest' })).toHaveCount(1);
+    await expect(guestEntryLinks(page)).toHaveCount(2);
 
     // Hovering the brand must not highlight or underline it; click is its only job.
     const brandStyle = () => brand.evaluate((node) => {
@@ -57,8 +62,9 @@ test.describe('persistent top navigation', () => {
   });
 
   test('guest entry keeps the same bar and opens the full-screen dashboard', async ({ page }, testInfo) => {
-    await page.goto(BASE_PATH, { waitUntil: 'domcontentloaded' });
-    await page.getByRole('button', { name: 'Continue as guest' }).click();
+    await openLanding(page);
+    await guestEntryLink(page).click();
+    await expect(page).toHaveURL(/\/olympiad-studio\/dashboard\/?$/);
     await page.waitForSelector('.dashboard-shell', { timeout: SHELL_READY_TIMEOUT });
 
     const nav = page.locator('header.app-nav');
@@ -85,28 +91,28 @@ test.describe('persistent top navigation', () => {
   });
 
   test('the brand link returns to the landing page from the workspace', async ({ page }) => {
-    await seedNavigation(page, {});
-    await page.goto(BASE_PATH, { waitUntil: 'domcontentloaded' });
+    await openDashboard(page);
     await page.waitForSelector('.dashboard-shell', { timeout: SHELL_READY_TIMEOUT });
 
     const nav = page.locator('header.app-nav');
     await nav.getByRole('link', { name: 'Olympiad Studio home' }).click();
-    await expect(page.getByRole('button', { name: 'Continue as guest' })).toBeVisible();
+    await expect(page).toHaveURL(/\/olympiad-studio\/?$/);
+    await expect(guestEntryLink(page)).toBeVisible();
     await expect(nav.getByRole('navigation', { name: 'Workspace pages' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: /^Profile: / })).toHaveCount(0);
   });
 
-  test('page buttons switch Dashboard and All Tools, and the breadcrumb returns from a tool', async ({ page }, testInfo) => {
-    await seedNavigation(page, {});
-    await page.goto(BASE_PATH, { waitUntil: 'domcontentloaded' });
+  test('page links switch Dashboard and All Tools, and the breadcrumb returns from a tool', async ({ page }, testInfo) => {
+    await openDashboard(page);
     await page.waitForSelector('.dashboard-shell', { timeout: SHELL_READY_TIMEOUT });
 
     const nav = page.locator('header.app-nav');
     const pages = nav.getByRole('navigation', { name: 'Workspace pages' });
     await expect(pages.locator('[aria-current="page"]')).toHaveText('Dashboard');
 
-    await pages.getByRole('button', { name: 'All Tools' }).click();
+    await pages.getByRole('link', { name: 'All Tools' }).click();
+    await expect(page).toHaveURL(/\/olympiad-studio\/all-tools\/?$/);
     await expect(page.getByRole('heading', { name: 'All Tools', level: 1 })).toBeVisible();
     await expect(pages.locator('[aria-current="page"]')).toHaveText('All Tools');
 
@@ -141,28 +147,68 @@ test.describe('persistent top navigation', () => {
     }
     await captureSnapshot(page, testInfo, 'nav_all_tools_desktop');
 
-    await pages.getByRole('button', { name: 'Dashboard' }).click();
+    await pages.getByRole('link', { name: 'Dashboard' }).click();
+    await expect(page).toHaveURL(/\/olympiad-studio\/dashboard\/?$/);
     const picker = await chooseEvents(page);
     await picker.getByRole('button', { name: 'Star Electric Vehicle' }).click();
     await confirmStar(page);
     await page.keyboard.press('Escape');
-    await expect(page.getByRole('button', { name: 'Open Score Calculator' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Open Score Calculator' })).toBeVisible();
 
-    await page.getByRole('button', { name: 'Open Score Calculator' }).click();
+    await page.getByRole('link', { name: 'Open Score Calculator' }).click();
+    await expect(page).toHaveURL(/\/olympiad-studio\/events\/ev\/score\/?$/);
     const crumb = nav.getByRole('navigation', { name: 'Breadcrumb' });
     await expect(crumb.locator('[aria-current="page"]')).toHaveText('Score Calculator');
     await expect(page.getByRole('heading', { level: 1, name: 'Score Calculator' })).toBeVisible();
     await captureSnapshot(page, testInfo, 'nav_module_desktop');
 
-    await crumb.getByRole('button', { name: 'Dashboard', exact: true }).click();
-    await expect(page.getByRole('button', { name: 'Open Score Calculator' })).toBeVisible();
+    await crumb.getByRole('link', { name: 'Dashboard', exact: true }).click();
+    await expect(page).toHaveURL(/\/olympiad-studio\/dashboard\/?$/);
+    await expect(page.getByRole('link', { name: 'Open Score Calculator' })).toBeVisible();
     await expect(pages.locator('[aria-current="page"]')).toHaveText('Dashboard');
+  });
+
+  test('page transitions keep the shell mounted without a loading flash', async ({ page }) => {
+    await openDashboard(page);
+    await page.waitForSelector('.dashboard-shell', { timeout: SHELL_READY_TIMEOUT });
+    await expect(page.getByText('Loading Olympiad Studio...')).toHaveCount(0);
+
+    await page.evaluate(() => { window.__transitionProbe = 'kept'; });
+    const pages = page.locator('header.app-nav').getByRole('navigation', { name: 'Workspace pages' });
+
+    await pages.getByRole('link', { name: 'All Tools' }).click();
+    await expect(page).toHaveURL(/\/olympiad-studio\/all-tools\/?$/);
+    await expect(page.getByRole('heading', { name: 'All Tools', level: 1 })).toBeVisible();
+    expect(await page.evaluate(() => window.__transitionProbe)).toBe('kept');
+    await expect(page.getByText('Loading Olympiad Studio...')).toHaveCount(0);
+
+    await pages.getByRole('link', { name: 'Dashboard' }).click();
+    await expect(page).toHaveURL(/\/olympiad-studio\/dashboard\/?$/);
+    await expect(page.getByRole('button', { name: /^Choose events/ })).toBeVisible();
+    expect(await page.evaluate(() => window.__transitionProbe)).toBe('kept');
+    await expect(page.getByText('Loading Olympiad Studio...')).toHaveCount(0);
+  });
+
+  test('a delayed lazy tool shows the tool skeleton instead of a full-screen loader', async ({ page }) => {
+    await openDashboard(page, { profile: { starredEventIds: ['ev'] } });
+    await page.route('**/ScoreCalc*', async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      await route.continue();
+    });
+
+    await page.getByRole('link', { name: 'Open Score Calculator' }).click();
+
+    const skeletonStatus = page.getByRole('status', { name: 'Loading tool' });
+    await expect(skeletonStatus.locator('.tool-skeleton')).toBeVisible({ timeout: 5_000 });
+    await expect(page.getByText('Loading Olympiad Studio...')).toHaveCount(0);
+
+    await expect(page.getByRole('heading', { level: 1, name: 'Score Calculator' })).toBeVisible({ timeout: 20_000 });
+    await expect(skeletonStatus).toHaveCount(0);
   });
 
   test('the catalog filter rail stays flush with the nav through a full-page scroll', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
-    await seedNavigation(page, { page: 'all-tools' });
-    await page.goto(BASE_PATH, { waitUntil: 'domcontentloaded' });
+    await openAllTools(page);
     await page.waitForSelector('.dashboard-shell', { timeout: SHELL_READY_TIMEOUT });
 
     const sidebar = page.locator('.catalog-sidebar');
@@ -190,11 +236,7 @@ test.describe('persistent top navigation', () => {
   });
 
   test('catalog search and filters narrow the same registry data', async ({ page }, testInfo) => {
-    await seedNavigation(page, {
-      page: 'all-tools',
-      profile: { starredEventIds: ['ev'] }
-    });
-    await page.goto(BASE_PATH, { waitUntil: 'domcontentloaded' });
+    await openAllTools(page, { profile: { starredEventIds: ['ev'] } });
     await page.waitForSelector('.dashboard-shell', { timeout: SHELL_READY_TIMEOUT });
 
     const sections = page.locator('.event-section-catalog');
@@ -253,8 +295,7 @@ test.describe('persistent top navigation', () => {
 
   test('mobile filters open as a focus-managed drawer and filter the same feed', async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 375, height: 812 });
-    await seedNavigation(page, { page: 'all-tools' });
-    await page.goto(BASE_PATH, { waitUntil: 'domcontentloaded' });
+    await openAllTools(page);
     await page.waitForSelector('.dashboard-shell', { timeout: SHELL_READY_TIMEOUT });
 
     const filtersButton = page.getByRole('button', { name: 'Filters', exact: true });
@@ -304,8 +345,7 @@ test.describe('persistent top navigation', () => {
   });
 
   test('the Choose events dropdown uses whole-row buttons and in-app confirmations', async ({ page }) => {
-    await seedNavigation(page, {});
-    await page.goto(BASE_PATH, { waitUntil: 'domcontentloaded' });
+    await openDashboard(page);
     await page.waitForSelector('.dashboard-shell', { timeout: SHELL_READY_TIMEOUT });
 
     await expect(page.getByRole('button', { name: /^Dashboard scope:/ })).toHaveCount(0);
@@ -334,7 +374,7 @@ test.describe('persistent top navigation', () => {
     await expect(unstar).toHaveAttribute('aria-pressed', 'true');
     await expect(unstar.locator('.scope-star i')).toHaveClass(/ti-star-filled/);
     await expect(page.getByRole('button', { name: /^Choose events \(1\)$/ })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Open Score Calculator' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Open Score Calculator' })).toBeVisible();
 
     // My Events uses solid stars; All events keeps the outlined glyph in the
     // same 18px slot so the two sections form one aligned column.
@@ -364,19 +404,18 @@ test.describe('persistent top navigation', () => {
     const removeDialog = await expectStarConfirmation(page, 'Electric Vehicle', 'remove');
     await removeDialog.getByRole('button', { name: 'Cancel' }).click();
     await expect(unstar).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.getByRole('button', { name: 'Open Score Calculator' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Open Score Calculator' })).toBeVisible();
 
     await unstar.click();
     await expectStarConfirmation(page, 'Electric Vehicle', 'remove');
     await confirmStar(page, 'remove');
     await page.keyboard.press('Escape');
     await expect(picker).toHaveCount(0);
-    await expect(page.getByRole('button', { name: 'Open Score Calculator' })).toHaveCount(0);
+    await expect(page.getByRole('link', { name: 'Open Score Calculator' })).toHaveCount(0);
   });
 
   test('the Choose events panel is not clipped by the dashboard hero', async ({ page }) => {
-    await seedNavigation(page, {});
-    await page.goto(BASE_PATH, { waitUntil: 'domcontentloaded' });
+    await openDashboard(page);
     await page.waitForSelector('.dashboard-shell', { timeout: SHELL_READY_TIMEOUT });
 
     await page.getByRole('button', { name: /^Choose events/ }).click();
@@ -401,8 +440,7 @@ test.describe('persistent top navigation', () => {
   test('guests get no profile popover, and their browser-local profile survives a reload', async ({ page }) => {
     // The profile popover is signed-in only, so editing it cannot be driven
     // headlessly without OAuth. Verify the storage contract it depends on.
-    await seedNavigation(page, { profile: { displayName: 'Ada', level: 'state' } });
-    await page.goto(BASE_PATH, { waitUntil: 'domcontentloaded' });
+    await openDashboard(page, { profile: { displayName: 'Ada', level: 'state' } });
     await page.waitForSelector('.dashboard-shell', { timeout: SHELL_READY_TIMEOUT });
 
     await expect(page.getByRole('button', { name: /^Profile: / })).toHaveCount(0);
@@ -416,8 +454,7 @@ test.describe('persistent top navigation', () => {
   });
 
   test('keyboard users reach the skip link before the navigation', async ({ page }) => {
-    await seedNavigation(page, {});
-    await page.goto(BASE_PATH, { waitUntil: 'domcontentloaded' });
+    await openDashboard(page);
     await page.waitForSelector('.dashboard-shell', { timeout: SHELL_READY_TIMEOUT });
     await page.keyboard.press('Tab');
     await expect(page.getByRole('link', { name: 'Skip to main content' })).toBeFocused();
@@ -427,11 +464,12 @@ test.describe('persistent top navigation', () => {
     const context = await browser.newContext({ viewport: { width: 375, height: 812 } });
     const page = await context.newPage();
 
-    await page.goto(BASE_PATH, { waitUntil: 'domcontentloaded' });
+    await openLanding(page);
     await expect(page.locator('header.app-nav')).toBeVisible();
     await expectNoHorizontalOverflow(page, 375);
 
-    await page.getByRole('button', { name: 'Continue as guest' }).click();
+    await guestEntryLink(page).click();
+    await expect(page).toHaveURL(/\/olympiad-studio\/dashboard\/?$/);
     await page.waitForSelector('.dashboard-shell', { timeout: SHELL_READY_TIMEOUT });
     await expectNoHorizontalOverflow(page, 375);
 
@@ -439,12 +477,56 @@ test.describe('persistent top navigation', () => {
     await picker.getByRole('button', { name: 'Star Electric Vehicle' }).click();
     await confirmStar(page);
     await page.keyboard.press('Escape');
-    await page.getByRole('button', { name: 'Open Score Calculator' }).click();
+    await page.getByRole('link', { name: 'Open Score Calculator' }).click();
     await expect(page.getByRole('heading', { level: 1, name: 'Score Calculator' })).toBeVisible();
     await expectNoHorizontalOverflow(page, 375);
     await page.screenshot({ path: 'test-results/screenshots/nav_mobile_module.png', fullPage: true });
 
     await context.close();
+  });
+
+  test('generated pages expose real titles, descriptions and canonical URLs', async ({ page }) => {
+    await openLanding(page);
+    await expect(page).toHaveTitle('Olympiad Studio');
+    await expect(page.locator('meta[name="description"]')).toHaveAttribute('content', /Rule-grounded/);
+    const landingCanonical = await page.locator('link[rel="canonical"]').getAttribute('href');
+    expect(landingCanonical).toBe(`https://dpuro99.github.io${new URL(page.url()).pathname}`);
+
+    await openModule(page, null, { eventId: 'ev', moduleId: 'score' });
+    await expect(page).toHaveTitle(/Score Calculator/);
+    await expect(page.locator('meta[name="description"]')).toHaveAttribute('content', /.+/);
+    const moduleCanonical = await page.locator('link[rel="canonical"]').getAttribute('href');
+    expect(moduleCanonical).toBe(`https://dpuro99.github.io${new URL(page.url()).pathname}`);
+  });
+
+  test('deep links, browser history and reload use real module URLs', async ({ page }) => {
+    await openDashboard(page, { profile: { starredEventIds: ['ev'] } });
+    await page.getByRole('link', { name: 'Open Score Calculator' }).click();
+    await expect(page).toHaveURL(/\/olympiad-studio\/events\/ev\/score\/?$/);
+    await expect(page.getByRole('heading', { name: 'Score Calculator', level: 1 })).toBeVisible();
+
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('header', { timeout: SHELL_READY_TIMEOUT });
+    await expect(page).toHaveURL(/\/olympiad-studio\/events\/ev\/score\/?$/);
+    await expect(page.getByRole('heading', { name: 'Score Calculator', level: 1 })).toBeVisible();
+
+    await page.goBack({ waitUntil: 'domcontentloaded' });
+    await expect(page).toHaveURL(/\/olympiad-studio\/dashboard\/?$/);
+    await expect(page.getByRole('heading', { name: 'Dashboard', level: 1 })).toBeVisible();
+
+    await page.goForward({ waitUntil: 'domcontentloaded' });
+    await expect(page).toHaveURL(/\/olympiad-studio\/events\/ev\/score\/?$/);
+    await expect(page.getByRole('heading', { name: 'Score Calculator', level: 1 })).toBeVisible();
+  });
+
+  test('the compiler event selector navigates to the other event URL', async ({ page }) => {
+    await openCompiler(page, { eventId: 'anatomy' });
+    await expect(page).toHaveURL(/\/olympiad-studio\/compiler\/anatomy\/?$/);
+    await expect(page.getByRole('heading', { name: 'Reference & Study Compiler', level: 1 })).toBeVisible();
+
+    await page.getByRole('combobox', { name: 'Compiler event' }).selectOption('chemlab');
+    await expect(page).toHaveURL(/\/olympiad-studio\/compiler\/chemlab\/?$/);
+    await expect(page.getByRole('heading', { name: 'Reference & Study Compiler', level: 1 })).toBeVisible();
   });
 
   test('print media hides the chrome without clipping the print sheet', async ({ page }, testInfo) => {

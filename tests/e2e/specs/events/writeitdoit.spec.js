@@ -1,11 +1,8 @@
 import { test, expect } from '@playwright/test';
 import {
-  BASE_PATH,
   captureSnapshot,
-  openModule,
-  seedNavigation,
-  SHELL_READY_TIMEOUT,
-  trackConsoleIssues
+  openAllTools,
+  openModule
 } from '../../helpers.js';
 import { generateStructure } from '../../../../src/components/events/writeitdoit/relayUtils.js';
 import { writeitdoit2027 } from '../../../../src/seasons/2027/writeitdoit.js';
@@ -13,10 +10,7 @@ import { writeitdoit2027 } from '../../../../src/seasons/2027/writeitdoit.js';
 const targetFor = (seed) => generateStructure(seed, writeitdoit2027.vocabulary);
 
 test('All Tools renders WIDI’s official rule summary and its one registered tool', async ({ page }, testInfo) => {
-  const errors = trackConsoleIssues(page);
-  await seedNavigation(page, { eventId: 'writeitdoit' });
-  await page.goto(BASE_PATH, { waitUntil: 'domcontentloaded' });
-  await page.waitForSelector('.dashboard-shell', { timeout: SHELL_READY_TIMEOUT });
+  const errors = await openAllTools(page);
 
   const section = page.locator('.event-section[aria-labelledby="event-writeitdoit-heading"]');
   await expect(section.getByRole('heading', { name: 'Write It, Do It', level: 2 })).toBeVisible();
@@ -28,7 +22,8 @@ test('All Tools renders WIDI’s official rule summary and its one registered to
   await expect(tools.first()).toContainText('Timed Relay');
   await captureSnapshot(page, testInfo, 'writeitdoit_event_view');
 
-  await tools.first().click();
+  await page.getByRole('link', { name: 'Open Timed Relay' }).click();
+  await expect(page).toHaveURL(/\/olympiad-studio\/events\/writeitdoit\/timed-relay\/?$/);
   await expect(page.getByRole('heading', { name: 'Timed Relay', level: 1 })).toBeVisible({ timeout: 20_000 });
   expect(errors).toEqual([]);
 });
