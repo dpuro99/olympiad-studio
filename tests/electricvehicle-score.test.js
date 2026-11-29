@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { calculateFinalScore, calculateRunScore } from '../src/components/events/electricvehicle/scoreUtils.js';
+import { calculateFinalScore, calculateRunScore, safeParseRuns } from '../src/components/events/electricvehicle/scoreUtils.js';
 import { ACTIVE_SEASON } from '../src/seasons/manifest.js';
 
 const registrySource = readFileSync(new URL('../src/components/events/registry.js', import.meta.url), 'utf8');
@@ -36,6 +36,14 @@ test("EV scoring matches the manual's two example runs", () => {
   assert.equal(run1.totalScore.toFixed(2), '118.17');
   assert.equal(run2.totalScore.toFixed(2), '109.79');
   assert.equal(calculateFinalScore({ runScores: [run1.totalScore, run2.totalScore] }).finalScore, run2.totalScore);
+});
+
+test('saved run payloads are validated before becoming visible history', () => {
+  const valid = [{ label: 'run', score: { totalScore: 118.17 } }];
+  assert.deepEqual(safeParseRuns(JSON.stringify(valid)), { value: valid });
+  assert.match(safeParseRuns('not json').error, /could not be read/);
+  assert.match(safeParseRuns(JSON.stringify([{ label: 'broken' }])).error, /could not be read/);
+  assert.match(safeParseRuns(JSON.stringify({ runs: valid })).error, /unsupported format/);
 });
 
 test('failed EV runs receive fixed distance score and use zero run time', () => {

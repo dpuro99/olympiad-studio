@@ -196,7 +196,9 @@ export async function captureSnapshot(page, testInfo, name) {
   const shotPath = path.join(SCREENSHOT_DIR, `${safeName}.png`);
   const domPath = path.join(SCREENSHOT_DIR, `${safeName}.txt`);
   mkdirSync(path.dirname(shotPath), { recursive: true });
-  await page.screenshot({ path: shotPath, fullPage: true });
+  // Long sweeps can stall on a font request; screenshots are audit evidence,
+  // not a 15-second performance assertion.
+  await page.screenshot({ path: shotPath, fullPage: true, timeout: 30_000 });
   const text = await page.locator('body').innerText();
   writeFileSync(domPath, text);
   return { shotPath, domPath };

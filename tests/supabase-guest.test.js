@@ -24,4 +24,9 @@ test('guest auth is inert when deployment credentials are absent', async () => {
   );
   const signOut = await supabase.auth.signOut();
   assert.equal(signOut.error, null);
+
+  assert.throws(
+    () => supabase.from('practice_records'),
+    /not configured/
+  );
 });

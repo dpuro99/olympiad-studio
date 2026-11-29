@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { calculateRunScore } from './scoreUtils';
+import { useState } from 'react';
+import { calculateRunScore, safeParseRuns } from './scoreUtils';
 import {
   Button,
   Card,
@@ -14,8 +14,9 @@ import {
   TextField,
   ToolHeader
 } from '../../general/ui/primitives';
-import { LEGACY_STORAGE_KEYS, readStorageWithLegacy, storageKey } from '../../../seasons/storageKeys.js';
+import { LEGACY_STORAGE_KEYS, storageKey } from '../../../seasons/storageKeys.js';
 import { ACTIVE_SEASON } from '../../../seasons/manifest.js';
+import { usePracticeSync } from '../../../data/usePracticeSync.js';
 
 const STORAGE_KEY = storageKey('electricvehicle', 'practice-runs');
 const WORKFLOW = [
@@ -69,35 +70,46 @@ function getScore(form) {
   });
 }
 
-export default function RunLogger() {
+export default function RunLogger({ currentUser }) {
   const [form, setForm] = useState(emptyForm);
   const [runs, setRuns] = useState([]);
-  const [error, setError] = useState('');
-  const [saved, setSaved] = useState(false);
+  const {
+    error,
+    setError,
+    status,
+    loaded,
+    busy,
+    conflict,
+    retry,
+    canRetry,
+    clearStatus,
+    announce,
+    persist,
+    resolveConflict
+  } = usePracticeSync({
+    storageKey: STORAGE_KEY,
+    legacyKey: LEGACY_STORAGE_KEYS.evPracticeRuns,
+    eventId: 'electricvehicle',
+    moduleId: 'practice-runs',
+    season: ACTIVE_SEASON,
+    currentUser,
+    setEntries: setRuns,
+    parsePayload: safeParseRuns,
+    localSavedMessage: 'Run saved in this browser.'
+  });
   const score = getScore(form);
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      try {
-        const stored = readStorageWithLegacy(STORAGE_KEY, LEGACY_STORAGE_KEYS.evPracticeRuns);
-        if (stored) setRuns(JSON.parse(stored));
-      } catch {
-        setError('Saved practice data could not be read from this browser.');
-      }
-    }, 0);
-    return () => window.clearTimeout(timer);
-  }, []);
 
   const update = (event) => {
     const { name, value, type, checked } = event.target;
     setForm((current) => ({ ...current, [name]: type === 'checkbox' ? checked : value }));
     setError('');
-    setSaved(false);
+    clearStatus();
   };
 
   const saveRun = (event) => {
     event.preventDefault();
     if (!score) {
+      clearStatus();
       setError(form.failedRun
         ? 'Enter a target time and the ES-measured pusher opening width.'
         : 'Enter target/run times, both ES-measured distances, and the pusher opening width.');
@@ -105,25 +117,15 @@ export default function RunLogger() {
     }
 
     const entry = { ...form, score };
-    const updated = [entry, ...runs];
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
-      setRuns(updated);
+    if (persist([entry, ...runs])) {
       setForm(emptyForm());
-      setSaved(true);
       setError('');
-    } catch {
-      setError('This browser could not save the run. Check local storage availability.');
     }
   };
 
   const removeRun = (index) => {
-    const updated = runs.filter((_, runIndex) => runIndex !== index);
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
-      setRuns(updated);
-    } catch {
-      setError('This browser could not update the saved run history.');
+    if (persist(runs.filter((_, runIndex) => runIndex !== index))) {
+      announce('Run removed from this browser.');
     }
   };
 
@@ -145,9 +147,9 @@ export default function RunLogger() {
   return (
     <div style={{ display: 'grid', gap: 16, maxWidth: 960 }}>
       <ToolHeader
-        eyebrow={`Electric Vehicle C · ${ACTIVE_SEASON.year} · saved only in this browser`}
+        eyebrow={`Electric Vehicle C · ${ACTIVE_SEASON.year} · local-first with optional account backup`}
         title="Practice run journal"
-        purpose="Log each practice run with the Event Supervisor's measurements and rulings, and keep a comparable history of scores as you tune the vehicle."
+        purpose="Log each practice run with the Event Supervisor's measurements and rulings, and keep a comparable history of scores as you tune the vehicle. Records stay in this browser by default; signing in can also back them up to your account."
         manualReference={`${ACTIVE_SEASON.year} Division C Rules Manual, EV sections 5–8 (pp. C28–C31)`}
         steps={[
           'Give the run a short session label (for example, "gearing adjustment").',
@@ -157,7 +159,7 @@ export default function RunLogger() {
         ]}
       >
         <p style={{ margin: 0, color: 'var(--color-text-secondary)', fontSize: 11, lineHeight: 1.5 }}>
-          {`Records stay in this browser and are not synced to Supabase. The displayed score follows the verified ${ACTIVE_SEASON.year} run formula; it cannot determine rule compliance.`}
+          {`The displayed score follows the verified ${ACTIVE_SEASON.year} run formula; it cannot determine rule compliance.`}
         </p>
       </ToolHeader>
 
@@ -187,10 +189,32 @@ export default function RunLogger() {
           </Collapsible>
           {score && <StatusMessage>Calculated run score: <strong style={{ fontFamily: 'var(--font-mono)' }}>{score.totalScore.toFixed(2)}</strong></StatusMessage>}
           {error && <StatusMessage tone="error">{error}</StatusMessage>}
-          {saved && <StatusMessage tone="success">Run saved in this browser.</StatusMessage>}
-          <Button type="submit" variant="primary" style={{ justifySelf: 'start', padding: '10px 14px' }}>Save run</Button>
+          {status.message && <StatusMessage tone={status.tone}>{status.message}</StatusMessage>}
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center' }}>
+            <Button type="submit" variant="primary" disabled={!loaded || busy} style={{ padding: '10px 14px' }}>Save run</Button>
+            {canRetry && <Button onClick={retry} disabled={busy}>Retry account sync</Button>}
+          </div>
         </form>
       </Card>
+
+      {conflict && (
+        <Card role="group" aria-label="Resolve account sync conflict" style={{ display: 'grid', gap: 10, borderColor: 'var(--color-border-danger)' }}>
+          <SectionHeading as="h3" style={{ fontSize: 15 }}>Choose which run history to keep</SectionHeading>
+          <p style={{ margin: 0, color: 'var(--color-text-secondary)', fontSize: 12, lineHeight: 1.5 }}>
+            {conflict.reason === 'ownership-conflict'
+              ? (conflict.canKeepLocal
+                ? "This browser's saved runs are not linked to an account. Choose whether to back them up here or use the account copy."
+                : "This browser's saved runs are linked to a different account. Sign in as that account to sync them, or keep the account copy here.")
+              : 'This browser and your account have different copies. The chosen copy replaces both.'}
+          </p>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {conflict.canKeepLocal !== false && (
+              <Button onClick={() => resolveConflict('keep-local')} disabled={busy}>Keep this browser</Button>
+            )}
+            <Button onClick={() => resolveConflict('keep-account')} disabled={busy}>Keep account</Button>
+          </div>
+        </Card>
+      )}
 
       <Card style={{ display: 'grid', gap: 12 }}>
         <SectionHeading as="h3" style={{ fontSize: 15 }}>Saved runs ({runs.length})</SectionHeading>
@@ -209,6 +233,7 @@ export default function RunLogger() {
               <Button
                 variant="danger"
                 onClick={() => { if (window.confirm('Delete this locally saved run?')) removeRun(index); }}
+                disabled={busy}
                 style={{ marginTop: 8, padding: '4px 8px', fontSize: 11 }}
               >
                 Delete
@@ -229,6 +254,7 @@ export default function RunLogger() {
                     <Button
                       variant="danger"
                       onClick={() => { if (window.confirm('Delete this locally saved run?')) removeRun(index); }}
+                      disabled={busy}
                       style={{ marginTop: 8, padding: '4px 8px', fontSize: 11 }}
                     >
                       Delete

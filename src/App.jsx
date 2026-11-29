@@ -389,7 +389,9 @@ export default function App({ route: rawRoute }) {
       RenderComponent = renderAuthGate(activeModule);
     } else {
       const Component = activeModule.component;
-      RenderComponent = <Component mod={activeModule} />;
+      // A signed-in identity change remounts the tool, so an in-flight local
+      // sync can never finish under a different account in the same tree.
+      RenderComponent = <Component key={currentUser?.id ?? 'guest'} mod={activeModule} currentUser={currentUser} />;
     }
   } else if (route.kind === 'missing') {
     RenderComponent = (

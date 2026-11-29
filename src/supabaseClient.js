@@ -37,5 +37,11 @@ const guestAuth = {
 export const supabase = {
   get auth() {
     return isSupabaseConfigured ? getClient().auth : guestAuth;
+  },
+  from(table, options) {
+    if (!isSupabaseConfigured) {
+      throw new Error('Supabase data access is not configured for this deployment.');
+    }
+    return getClient().from(table, options);
   }
 };

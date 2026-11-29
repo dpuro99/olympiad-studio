@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import { usePracticeSync } from '../../../data/usePracticeSync.js';
 import { ACTIVE_DATA } from '../../../seasons/active.js';
 import { ACTIVE_SEASON } from '../../../seasons/manifest.js';
 import { fileStem } from '../../../seasons/storageKeys.js';
@@ -41,50 +42,41 @@ function efficiencyText(summary) {
   return `${Number(summary.score.toFixed(4))}`;
 }
 
-export default function BoomileverBuildLog() {
+export default function BoomileverBuildLog({ currentUser }) {
   const [form, setForm] = useState(createEmptyEntry);
   const [entries, setEntries] = useState([]);
-  const [message, setMessage] = useState('');
-  const [messageIsError, setMessageIsError] = useState(false);
-  const [loaded, setLoaded] = useState(false);
-
-  useEffect(() => {
-    let cancelled = false;
-    const timer = window.setTimeout(() => {
-      try {
-        const stored = window.localStorage.getItem(STORAGE_KEY);
-        if (stored) {
-          const parsed = safeParseEntries(stored);
-          if (parsed.error) {
-            if (!cancelled) {
-              setMessage(parsed.error);
-              setMessageIsError(true);
-            }
-          } else if (!cancelled) {
-            setEntries(parsed.value);
-            setMessage('Build log loaded from this browser.');
-          }
-        }
-      } catch {
-        if (!cancelled) {
-          setMessage('Local storage unavailable; you can still export the build log as CSV.');
-          setMessageIsError(true);
-        }
-      } finally {
-        if (!cancelled) setLoaded(true);
-      }
-    }, 0);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, []);
+  const {
+    error: syncError,
+    setError: setSyncError,
+    status,
+    loaded,
+    busy,
+    conflict,
+    retry,
+    canRetry,
+    clearStatus,
+    announce,
+    persist,
+    clearLocal,
+    resolveConflict
+  } = usePracticeSync({
+    storageKey: STORAGE_KEY,
+    eventId: 'boomilever',
+    moduleId: 'build-log',
+    season: ACTIVE_SEASON,
+    currentUser,
+    setEntries,
+    parsePayload: safeParseEntries,
+    localSavedMessage: 'Build saved in this browser.',
+    localClearedMessage: 'Build log cleared.',
+    localLoadedMessage: 'Build log loaded from this browser.'
+  });
 
   const update = (event) => {
     const { name, value, type, checked } = event.target;
     setForm((current) => ({ ...current, [name]: type === 'checkbox' ? checked : value }));
-    setMessage('');
-    setMessageIsError(false);
+    setSyncError('');
+    clearStatus();
   };
 
   const mass = Number(form.structureMassGrams);
@@ -94,31 +86,17 @@ export default function BoomileverBuildLog() {
   const saveEntry = (event) => {
     event.preventDefault();
     if (!hasMass) {
-      setMessage('Enter a positive structure mass (g) before saving.');
-      setMessageIsError(true);
+      setSyncError('Enter a positive structure mass (g) before saving.');
       return;
     }
-    const updated = [form, ...entries];
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
-      setEntries(updated);
+    if (persist([form, ...entries])) {
       setForm(createEmptyEntry());
-      setMessage('Build saved in this browser.');
-      setMessageIsError(false);
-    } catch {
-      setMessage('Could not save locally. Export the build log as CSV instead.');
-      setMessageIsError(true);
     }
   };
 
   const removeEntry = (index) => {
-    const updated = entries.filter((_, entryIndex) => entryIndex !== index);
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
-      setEntries(updated);
-    } catch {
-      setMessage('Could not update the saved build log.');
-      setMessageIsError(true);
+    if (persist(entries.filter((_, entryIndex) => entryIndex !== index))) {
+      announce('Build removed from this browser.');
     }
   };
 
@@ -130,21 +108,11 @@ export default function BoomileverBuildLog() {
     link.download = `${fileStem('boomilever', 'build-log')}.csv`;
     link.click();
     URL.revokeObjectURL(url);
-    setMessage('Build log exported as CSV. The file contains only your entered measurements.');
-    setMessageIsError(false);
+    announce('Build log exported as CSV. The file contains only your entered measurements.');
   };
 
   const clearLog = () => {
-    if (!window.confirm('Clear all saved builds in this browser?')) return;
-    try {
-      window.localStorage.removeItem(STORAGE_KEY);
-      setEntries([]);
-      setMessage('Build log cleared.');
-      setMessageIsError(false);
-    } catch {
-      setMessage('Could not clear the saved build log.');
-      setMessageIsError(true);
-    }
+    if (window.confirm('Clear all saved builds in this browser?')) clearLocal();
   };
 
   const summaries = entries.map(summarizeEntry);
@@ -177,6 +145,7 @@ export default function BoomileverBuildLog() {
         <Button
           variant="danger"
           onClick={() => { if (window.confirm('Delete this locally saved build?')) removeEntry(index); }}
+          disabled={busy}
           style={{ marginTop: 8, padding: '4px 8px', fontSize: 11 }}
         >
           Delete
@@ -188,8 +157,8 @@ export default function BoomileverBuildLog() {
   return (
     <div style={{ display: 'grid', gap: 16, maxWidth: 960 }}>
       <ToolHeader
-        eyebrow={`Boomilever C · ${ACTIVE_SEASON.year} · Manual C7–C12 · saved in this browser`}
-        purpose={`Log each prototype you build and test so designs can be compared across iterations. Records stay in this browser and are not uploaded. Efficiency follows the verified formula (Load Scored ÷ Structure Mass with the optional ${ACTIVE_DATA.boomilever.loadScoredBonusGrams.toLocaleString('en-US')} g bonus); it is a practice record, not an Event Supervisor ruling.`}
+        eyebrow={`Boomilever C · ${ACTIVE_SEASON.year} · Manual C7–C12 · local-first with optional account backup`}
+        purpose={`Log each prototype you build and test so designs can be compared across iterations. Records stay in this browser by default; signing in can also back them up to your account. Efficiency follows the verified formula (Load Scored ÷ Structure Mass with the optional ${ACTIVE_DATA.boomilever.loadScoredBonusGrams.toLocaleString('en-US')} g bonus); it is a practice record, not an Event Supervisor ruling.`}
         manualReference={`${ACTIVE_SEASON.year} Division C Rules Manual, pp. C7–C12`}
         steps={[
           'Weigh the structure and give the prototype a short label.',
@@ -234,16 +203,39 @@ export default function BoomileverBuildLog() {
               {previewSummary.scored && previewSummary.loadScoredBonus > 0 ? ' (bonus applied)' : ''}
             </ResultPanel>
           )}
-          {message && <StatusMessage tone={messageIsError ? 'error' : 'status'}>{message}</StatusMessage>}
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <Button type="submit" variant="primary" disabled={!loaded} style={{ padding: '10px 14px' }}>
+          {syncError && <StatusMessage tone="error">{syncError}</StatusMessage>}
+          {status.message && <StatusMessage tone={status.tone}>{status.message}</StatusMessage>}
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center' }}>
+            <Button type="submit" variant="primary" disabled={!loaded || busy} style={{ padding: '10px 14px' }}>
               {loaded ? 'Save build' : 'Loading…'}
             </Button>
-            <Button onClick={exportCsv} disabled={entries.length === 0}>Export CSV</Button>
-            <Button variant="danger" onClick={clearLog} disabled={entries.length === 0}>Clear log</Button>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <Button onClick={exportCsv} disabled={entries.length === 0}>Export CSV</Button>
+              <Button variant="danger" onClick={clearLog} disabled={entries.length === 0 || busy}>Clear log</Button>
+              {canRetry && <Button onClick={retry} disabled={busy}>Retry account sync</Button>}
+            </div>
           </div>
         </form>
       </Card>
+
+      {conflict && (
+        <Card role="group" aria-label="Resolve account sync conflict" style={{ display: 'grid', gap: 10, borderColor: 'var(--color-border-danger)' }}>
+          <SectionHeading as="h3" style={{ fontSize: 15 }}>Choose which build log to keep</SectionHeading>
+          <p style={{ margin: 0, color: 'var(--color-text-secondary)', fontSize: 12, lineHeight: 1.5 }}>
+            {conflict.reason === 'ownership-conflict'
+              ? (conflict.canKeepLocal
+                ? "This browser's saved builds are not linked to an account. Choose whether to back them up here or use the account copy."
+                : "This browser's saved builds are linked to a different account. Sign in as that account to sync them, or keep the account copy here.")
+              : 'This browser and your account have different copies. The chosen copy replaces both.'}
+          </p>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {conflict.canKeepLocal !== false && (
+              <Button onClick={() => resolveConflict('keep-local')} disabled={busy}>Keep this browser</Button>
+            )}
+            <Button onClick={() => resolveConflict('keep-account')} disabled={busy}>Keep account</Button>
+          </div>
+        </Card>
+      )}
 
       <Card style={{ display: 'grid', gap: 12 }}>
         <SectionHeading as="h3" style={{ fontSize: 15 }}>Saved builds ({entries.length})</SectionHeading>

@@ -60,6 +60,22 @@ export function calculateRunScore({
   };
 }
 
+/** Validate a whole saved/account payload before it becomes visible history. */
+export function safeParseRuns(serialized) {
+	try {
+		const runs = JSON.parse(serialized);
+		if (!Array.isArray(runs)) {
+			return { error: 'Saved practice runs have an unsupported format.' };
+		}
+		if (!runs.every((run) => run && typeof run === 'object' && run.score && Number.isFinite(run.score.totalScore))) {
+			return { error: 'Saved practice data could not be read from this browser.' };
+		}
+		return { value: runs };
+	} catch {
+		return { error: 'Saved practice data could not be read from this browser.' };
+	}
+}
+
 export function calculateFinalScore({
   runScores,
   eventTimeUsedSec = ACTIVE_DATA.electricvehicle.maxEventTimeSec,
