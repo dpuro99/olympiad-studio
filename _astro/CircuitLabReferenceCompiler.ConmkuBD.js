@@ -1,0 +1,1 @@
+import{t as e}from"./ReferenceCompiler.CSxAHwK5.js";import{t}from"./referenceCompilerConfig.f2QVDpyM.js";import{C as n}from"./primitives.DlJVqQH6.js";var r=n();function i(){return(0,r.jsx)(e,{config:t})}export{i as default};
