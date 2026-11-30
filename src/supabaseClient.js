@@ -24,7 +24,7 @@ const guestAuth = {
     return { data: { subscription: { unsubscribe() {} } }, error: null };
   },
   async signInWithOAuth() {
-    throw new Error('Google sign-in is not configured for this deployment.');
+    throw new Error('Google sign-in is not configured. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to .env, then restart the dev server.');
   },
   async signOut() {
     return { error: null };

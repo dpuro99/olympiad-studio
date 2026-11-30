@@ -1,6 +1,7 @@
 ---
 import { ClientRouter } from 'astro:transitions';
 import '../index.css';
+import { BASE_PATH } from '../routing/siteRoutes.js';
 
 const { title, description } = Astro.props;
 const canonical = new URL(Astro.url.pathname, Astro.site).href;
@@ -14,7 +15,7 @@ const canonical = new URL(Astro.url.pathname, Astro.site).href;
     <title>{title}</title>
     <meta name="description" content={description} />
     <link rel="canonical" href={canonical} />
-    <link rel="icon" type="image/png" sizes="50x50" href={`${import.meta.env.BASE_URL}favicon.png`} />
+    <link rel="icon" type="image/png" sizes="50x50" href={`${BASE_PATH}favicon.png`} />
     <ClientRouter />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />

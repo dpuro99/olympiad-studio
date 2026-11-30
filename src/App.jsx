@@ -13,7 +13,7 @@ import CompilerTool from './components/general/dashboard/CompilerTool.jsx';
 import { loadProfile, saveProfile } from './components/general/dashboard/profileStore.js';
 import { normalizeProfile, setDisplayName, setLevel, toggleStar } from './components/general/dashboard/profileUtils.js';
 import ConfirmDialog from './components/general/ui/ConfirmDialog.jsx';
-import { homeHref, dashboardHref, allToolsHref, compilerHref, notFoundHref } from './routing/siteRoutes.js';
+import { BASE_PATH, homeHref, dashboardHref, allToolsHref, compilerHref, notFoundHref } from './routing/siteRoutes.js';
 
 const THEME_KEY = 'olympiad-studio-theme';
 const VALID_EVENT_IDS = Object.keys(EVENT_REGISTRY);
@@ -279,7 +279,7 @@ export default function App({ route: rawRoute }) {
     try {
       setAuthLoading(true);
       trackEvent('login_attempt', { method: 'google' });
-      const redirectBase = window.location.origin + import.meta.env.BASE_URL;
+      const redirectBase = window.location.origin + BASE_PATH;
       const { error } = await supabase.auth.signInWithOAuth({
         provider: 'google',
         options: {

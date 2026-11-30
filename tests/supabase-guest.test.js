@@ -20,7 +20,7 @@ test('guest auth is inert when deployment credentials are absent', async () => {
 
   await assert.rejects(
     () => supabase.auth.signInWithOAuth({ provider: 'google' }),
-    /not configured/
+    /VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY/
   );
   const signOut = await supabase.auth.signOut();
   assert.equal(signOut.error, null);
