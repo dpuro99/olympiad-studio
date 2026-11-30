@@ -1,27 +1,41 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ACTIVE_SEASON } from '../../../src/seasons/manifest.js';
 import { safeParseRuns } from '../../../src/components/events/electricvehicle/scoreUtils.js';
+import { createEmptyState, safeParseState } from '../../../src/components/general/referenceCompilerUtils.js';
 import { usePracticeSync } from '../../../src/data/usePracticeSync.js';
 
 /**
- * Browser-only mount for usePracticeSync. The fake store and signed-in id come
- * from window state seeded by the spec, so signed-in behavior can be driven
- * without OAuth or real Supabase credentials.
+ * Browser-only mount for usePracticeSync. The fake store, account id and
+ * payload shape come from window state seeded by the spec, so signed-in paths
+ * can be driven without OAuth or real Supabase credentials.
  */
 export function PracticeSyncHarness() {
-	const [entries, setEntries] = useState([]);
 	const config = window.__practiceSyncHarness;
+	const isSheet = config.payloadKind === 'sheet';
+	const seasonYear = config.seasonYear ?? ACTIVE_SEASON.year;
+	const [entries, setEntries] = useState(() => (
+		isSheet ? createEmptyState(seasonYear) : []
+	));
+	const normalizeSheet = useCallback((value) => (
+		value && typeof value === 'object' && !Array.isArray(value)
+			? { ...value, season: seasonYear }
+			: createEmptyState(seasonYear)
+	), [seasonYear]);
 	const sync = usePracticeSync({
 		storageKey: config.storageKey,
-		eventId: 'electricvehicle',
-		moduleId: 'practice-runs',
+		eventId: config.eventId ?? 'electricvehicle',
+		moduleId: config.moduleId ?? 'practice-runs',
 		season: ACTIVE_SEASON,
 		currentUser: { id: config.userId },
 		setEntries,
-		parsePayload: safeParseRuns,
+		parsePayload: isSheet ? safeParseState : safeParseRuns,
+		normalizePayload: isSheet ? normalizeSheet : undefined,
 		store: config.store,
-		localSavedMessage: 'Run saved in this browser.'
+		emptyPayload: isSheet ? createEmptyState(seasonYear) : [],
+		localLoadedMessage: isSheet ? 'Saved reference sheet loaded from this browser.' : null,
+		localSavedMessage: isSheet ? 'Reference sheet saved in this browser.' : 'Run saved in this browser.',
+		localClearedMessage: isSheet ? 'Reference sheet cleared.' : 'Run cleared in this browser.'
 	});
 
 	useEffect(() => {

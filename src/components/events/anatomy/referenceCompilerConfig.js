@@ -10,6 +10,7 @@ export const anatomyReferenceCompilerConfig = {
   eventName: 'Anatomy and Physiology',
   division: 'C',
   mode: 'sheet',
+  practiceModule: 'reference-sheet',
   season: ACTIVE_SEASON,
   storageKey: storageKey('anatomy', 'reference-sheet'),
   fileStem: fileStem('anatomy', 'reference-sheet'),

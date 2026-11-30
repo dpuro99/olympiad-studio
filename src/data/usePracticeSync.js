@@ -18,14 +18,18 @@ export function usePracticeSync({
 	currentUser,
 	setEntries,
 	parsePayload,
+	normalizePayload = null,
 	store = practiceStore,
 	localSavedMessage = 'Saved in this browser.',
 	localClearedMessage = 'Cleared in this browser.',
-	localLoadedMessage = null
+	localLoadedMessage = null,
+	localUnavailableMessage = 'Local storage unavailable; you can still use this tool without saving.',
+	emptyPayload = []
 }) {
 	const localAccountSavedMessage = `${localSavedMessage.replace(/\.$/, '')} and to your account.`;
 	const localAccountFailedMessage = `${localSavedMessage} Account sync unavailable; your local copy is safe.`;
 	const localAccountClearedMessage = `${localClearedMessage.replace(/\.$/, '')} and in your account.`;
+	const localAccountClearFailedMessage = `${localClearedMessage} Account sync unavailable; the clear is still pending.`;
 	const [error, setError] = useState('');
 	const [status, setStatus] = useState({ message: '', tone: 'status' });
 	const [loaded, setLoaded] = useState(false);
@@ -42,6 +46,12 @@ export function usePracticeSync({
 	const writeQueue = useMemo(() => createWriteQueue((payload) => store.savePracticeRecord(
 		eventId, moduleId, season, payload.data, payload.clientUpdatedAt
 	)), [eventId, moduleId, season, store]);
+	const emptyRecord = useCallback(() => (
+		typeof emptyPayload === 'function' ? emptyPayload() : emptyPayload
+	), [emptyPayload]);
+	const normalize = useCallback((value) => (
+		typeof normalizePayload === 'function' ? normalizePayload(value) : value
+	), [normalizePayload]);
 
 	useEffect(() => {
 		mountedRef.current = true;
@@ -59,7 +69,10 @@ export function usePracticeSync({
 						if (mountedRef.current) setError(parsed.error);
 					} else if (mountedRef.current) {
 						usableLocal = true;
-						entriesRef.current = parsed.value;
+						entriesRef.current = normalize(parsed.value);
+						setError('');
+						// The adapter receives the saved shape so it can explain a
+						// prior-manual sheet; the ref holds the active shape we write.
 						setEntries(parsed.value);
 						if (localLoadedMessage) setStatus({ message: localLoadedMessage, tone: 'status' });
 					}
@@ -70,19 +83,20 @@ export function usePracticeSync({
 				hasLocalRef.current = false;
 				metaRef.current = null;
 				if (mountedRef.current) {
-					setError('Local storage unavailable; you can still use this tool without saving.');
+					setError(localUnavailableMessage);
 				}
 			} finally {
 				if (mountedRef.current) setLoaded(true);
 			}
 		}, 0);
 		return () => window.clearTimeout(timer);
-	}, [storageKey, legacyKey, setEntries, parsePayload, localLoadedMessage]);
+	}, [storageKey, legacyKey, setEntries, parsePayload, normalize, localLoadedMessage, localUnavailableMessage]);
 
 	const writeLocal = useCallback((data, clientUpdatedAt) => {
 		const ownerToken = currentUserId ? syncOwnerToken(currentUserId) : null;
+		const value = normalize(data);
 		try {
-			window.localStorage.setItem(storageKey, JSON.stringify(data));
+			window.localStorage.setItem(storageKey, JSON.stringify(value));
 			try {
 				window.localStorage.setItem(syncMetaKey(storageKey), syncMetaJson(clientUpdatedAt, ownerToken));
 				metaRef.current = { clientUpdatedAt, ownerToken };
@@ -90,7 +104,10 @@ export function usePracticeSync({
 				metaRef.current = null;
 			}
 			hasLocalRef.current = true;
-			entriesRef.current = data;
+			entriesRef.current = value;
+			setError('');
+			// Keep the adapter on the incoming shape so it can announce a sheet
+			// authored under an older manual before we persist the active shape.
 			setEntries(data);
 			return true;
 		} catch {
@@ -99,19 +116,19 @@ export function usePracticeSync({
 			}
 			return false;
 		}
-	}, [storageKey, setEntries, currentUserId]);
+	}, [storageKey, setEntries, currentUserId, normalize]);
 
-	const syncToAccount = useCallback(async (data, clientUpdatedAt, successMessage = SYNC_MESSAGES.accountSaved) => {
+	const syncToAccount = useCallback(async (data, clientUpdatedAt, successMessage = SYNC_MESSAGES.accountSaved, failureMessage = localAccountFailedMessage) => {
 		if (!currentUserId) return;
 		const generation = (generationRef.current += 1);
 		setBusy(true);
-		setPendingSave({ data, clientUpdatedAt, successMessage });
+		setPendingSave({ data, clientUpdatedAt, successMessage, failureMessage });
 		const { result, latest } = await writeQueue.enqueue({ data, clientUpdatedAt });
 		if (!mountedRef.current || !latest || generation !== generationRef.current) return;
 		const outcome = saveOutcome(result, {
 			localSaved: localSavedMessage,
 			accountSaved: successMessage,
-			accountFailed: localAccountFailedMessage
+			accountFailed: failureMessage
 		});
 		if (outcome.message !== null) {
 			setStatus({ message: outcome.message, tone: outcome.tone });
@@ -120,9 +137,9 @@ export function usePracticeSync({
 			// still clear a stale "sync unavailable" error left by an earlier try.
 			setStatus({ message: '', tone: 'status' });
 		}
-		setPendingSave(outcome.pending ? { data, clientUpdatedAt, successMessage } : null);
+		setPendingSave(outcome.pending ? { data, clientUpdatedAt, successMessage, failureMessage } : null);
 		setBusy(false);
-	}, [currentUserId, localAccountFailedMessage, localSavedMessage, writeQueue]);
+	}, [currentUserId, localSavedMessage, localAccountFailedMessage, writeQueue]);
 
 	useEffect(() => {
 		if (!currentUserId || !loaded) return undefined;
@@ -186,23 +203,41 @@ export function usePracticeSync({
 
 	const persist = useCallback((data) => {
 		const clientUpdatedAt = new Date().toISOString();
-		if (!writeLocal(data, clientUpdatedAt)) return false;
+		const value = normalize(data);
+		if (!writeLocal(value, clientUpdatedAt)) return false;
 		setConflict(null);
 		setStatus({ message: localSavedMessage, tone: 'status' });
-		void syncToAccount(data, clientUpdatedAt, localAccountSavedMessage);
+		void syncToAccount(value, clientUpdatedAt, localAccountSavedMessage);
 		return true;
-	}, [writeLocal, syncToAccount, localSavedMessage, localAccountSavedMessage]);
+	}, [writeLocal, syncToAccount, normalize, localSavedMessage, localAccountSavedMessage]);
 
 	const clearLocal = useCallback(() => {
 		const clientUpdatedAt = new Date().toISOString();
-		// Keep a stamped empty tombstone: deleting the keys would let a failed
-		// account clear resurrect the old row on the next load.
-		if (!writeLocal([], clientUpdatedAt)) return false;
+		const cleared = normalize(emptyRecord());
+		if (currentUserId) {
+			// Keep a stamped empty tombstone: deleting the keys would let a failed
+			// account clear resurrect the old row on the next load.
+			if (!writeLocal(cleared, clientUpdatedAt)) return false;
+		} else {
+			// Guests have no account row to resurrect, so a clear removes the
+			// browser record entirely — the original guest-facing contract.
+			try {
+				window.localStorage.removeItem(storageKey);
+				window.localStorage.removeItem(syncMetaKey(storageKey));
+			} catch {
+				// Ignore: the in-memory editor still resets below.
+			}
+			hasLocalRef.current = false;
+			metaRef.current = null;
+			entriesRef.current = cleared;
+			setError('');
+			setEntries(cleared);
+		}
 		setConflict(null);
 		setStatus({ message: localClearedMessage, tone: 'status' });
-		void syncToAccount([], clientUpdatedAt, localAccountClearedMessage);
+		void syncToAccount(cleared, clientUpdatedAt, localAccountClearedMessage, localAccountClearFailedMessage);
 		return true;
-	}, [writeLocal, syncToAccount, localClearedMessage, localAccountClearedMessage]);
+	}, [writeLocal, syncToAccount, localClearedMessage, localAccountClearedMessage, localAccountClearFailedMessage, emptyRecord, normalize, storageKey, setEntries, currentUserId]);
 
 	const resolveConflict = useCallback((choice) => {
 		if (!conflict || busy) return;
@@ -210,25 +245,27 @@ export function usePracticeSync({
 		if (choice === 'keep-account') {
 			const parsed = conflict.remoteRecord
 				? parsePayload(JSON.stringify(conflict.remoteRecord.data))
-				: { value: [] };
+				: { value: emptyRecord() };
 			if (parsed.error) {
 				setStatus({ message: SYNC_MESSAGES.remoteInvalid, tone: 'error' });
 				return;
 			}
-			if (!writeLocal(parsed.value, clientUpdatedAt)) return;
-			void syncToAccount(parsed.value, clientUpdatedAt, SYNC_MESSAGES.keptAccount);
+			const value = normalize(parsed.value);
+			if (!writeLocal(value, clientUpdatedAt)) return;
+			void syncToAccount(value, clientUpdatedAt, SYNC_MESSAGES.keptAccount);
 		} else if (choice === 'keep-local' && conflict.canKeepLocal !== false) {
-			if (!writeLocal(entriesRef.current, clientUpdatedAt)) return;
-			void syncToAccount(entriesRef.current, clientUpdatedAt, SYNC_MESSAGES.keptLocal);
+			const value = normalize(entriesRef.current);
+			if (!writeLocal(value, clientUpdatedAt)) return;
+			void syncToAccount(value, clientUpdatedAt, SYNC_MESSAGES.keptLocal);
 		} else {
 			return;
 		}
 		setConflict(null);
-	}, [conflict, busy, parsePayload, writeLocal, syncToAccount]);
+	}, [conflict, busy, parsePayload, normalize, writeLocal, syncToAccount, emptyRecord]);
 
 	const retry = useCallback(() => {
 		if (!pendingSave || busy) return;
-		void syncToAccount(pendingSave.data, pendingSave.clientUpdatedAt, pendingSave.successMessage);
+		void syncToAccount(pendingSave.data, pendingSave.clientUpdatedAt, pendingSave.successMessage, pendingSave.failureMessage);
 	}, [pendingSave, busy, syncToAccount]);
 
 	const clearStatus = useCallback(() => {

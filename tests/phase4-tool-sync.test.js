@@ -5,12 +5,21 @@ import { loadOutcome, planLocalLoad, saveOutcome, SYNC_MESSAGES } from '../src/d
 import { syncOwnerToken } from '../src/data/practiceUtils.js';
 import { safeParseRuns } from '../src/components/events/electricvehicle/scoreUtils.js';
 import { safeParseEntries } from '../src/components/events/boomilever/buildLogUtils.js';
+import { ACTIVE_SEASON } from '../src/seasons/manifest.js';
+import { anatomyReferenceCompilerConfig } from '../src/components/events/anatomy/referenceCompilerConfig.js';
+import { chemistryLabReferenceCompilerConfig } from '../src/components/events/chemlab/referenceCompilerConfig.js';
+import { circuitLabReferenceCompilerConfig } from '../src/components/events/circuitlab/referenceCompilerConfig.js';
+import { designerGenesReferenceCompilerConfig } from '../src/components/events/designergenes/referenceCompilerConfig.js';
+import { dynamicPlanetReferenceCompilerConfig } from '../src/components/events/dynamicplanet/referenceCompilerConfig.js';
+import { rocksAndMineralsReferenceCompilerConfig } from '../src/components/events/rocksandminerals/referenceCompilerConfig.js';
 
 const readSource = (relativePath) => readFileSync(new URL(relativePath, import.meta.url), 'utf8');
 const appSource = readSource('../src/App.jsx');
 const hookSource = readSource('../src/data/usePracticeSync.js');
 const evSource = readSource('../src/components/events/electricvehicle/RunLogger.jsx');
 const boomSource = readSource('../src/components/events/boomilever/BoomileverBuildLog.jsx');
+const compilerSource = readSource('../src/components/general/ReferenceCompiler.jsx');
+const compilerToolSource = readSource('../src/components/general/dashboard/CompilerTool.jsx');
 
 test('a signed-in save reports success, local-only fallback, or a retryable failure', () => {
 	const messages = {
@@ -97,8 +106,15 @@ test('browser records cannot be auto-backed up under a different account', () =>
 	assert.match(hookSource, /SYNC_MESSAGES\.foreignConflict/);
 });
 
-test('clears keep a stamped tombstone and account writes are serialized', () => {
-	assert.match(hookSource, /writeLocal\(\[\], clientUpdatedAt\)/);
+test('clears keep a stamped tombstone for account users and remove the guest record', () => {
+	assert.match(hookSource, /emptyPayload = \[\]/);
+	assert.match(hookSource, /normalizePayload = null/);
+	assert.match(hookSource, /const cleared = normalize\(emptyRecord\(\)\)/);
+	assert.match(hookSource, /localAccountClearFailedMessage/);
+	assert.match(hookSource, /setPendingSave\(\{ data, clientUpdatedAt, successMessage, failureMessage \}\)/);
+	assert.match(hookSource, /pendingSave\.failureMessage/);
+	assert.match(hookSource, /if \(currentUserId\) \{[\s\S]*writeLocal\(cleared, clientUpdatedAt\)/);
+	assert.match(hookSource, /window\.localStorage\.removeItem\(storageKey\)/);
 	assert.match(hookSource, /hasLocalRef\.current/);
 	assert.match(hookSource, /createWriteQueue\(/);
 	assert.match(hookSource, /!latest \|\| generation !== generationRef\.current/);
@@ -125,4 +141,74 @@ test('both migrated logs keep guest anchors and the shared signed-in states', ()
 
 	assert.match(evSource, /No runs saved in this browser yet\./);
 	assert.match(boomSource, /No builds saved in this browser yet\./);
+});
+
+test('compiler configs name the sync module stored in account rows', () => {
+	const configs = [
+		['anatomy', anatomyReferenceCompilerConfig],
+		['chemlab', chemistryLabReferenceCompilerConfig],
+		['circuitlab', circuitLabReferenceCompilerConfig],
+		['designergenes', designerGenesReferenceCompilerConfig],
+		['dynamicplanet', dynamicPlanetReferenceCompilerConfig],
+		['rocksandminerals', rocksAndMineralsReferenceCompilerConfig]
+	];
+	const expectedModules = {
+		anatomy: 'reference-sheet',
+		chemlab: 'reference-sheet',
+		circuitlab: 'reference-binder',
+		designergenes: 'reference-sheet',
+		dynamicplanet: 'reference-binder',
+		rocksandminerals: 'reference-binder'
+	};
+	assert.equal(configs.length, 6);
+	for (const [eventId, config] of configs) {
+		assert.equal(config.season.year, ACTIVE_SEASON.year);
+		assert.equal(config.practiceModule, expectedModules[eventId], `${eventId} must use its mode-specific account row`);
+		assert.ok(config.storageKey.endsWith(`-${config.practiceModule}`));
+		assert.ok(config.fileStem.endsWith(`-${config.practiceModule}`));
+	}
+});
+
+test('compiler sheets use the shared sync boundary with object payloads', () => {
+	for (const expectation of [
+		/export default function ReferenceCompiler\(\{ config, currentUser, store \}\)/,
+		/usePracticeSync\(\{/,
+		/storageKey: config\.storageKey/,
+		/eventId: config\.eventId/,
+		/moduleId: config\.practiceModule/,
+		/season: config\.season/,
+		/currentUser,/,
+		/store,/,
+		/setEntries: applySheet/,
+		/parsePayload: safeParseState/,
+		/normalizePayload: normalizeSheet/,
+		/emptyPayload: emptySheet/,
+		/setSyncError\(''\)/,
+		/localLoadedMessage: 'Saved reference sheet loaded from this browser\.'/,
+		/localSavedMessage: 'Reference sheet saved in this browser\.'/,
+		/localUnavailableMessage: 'Local storage unavailable; you can still print or export a JSON backup\.'/,
+		/setRestoreNotice\(seasonNotice\(config, value\)\)/,
+		/Clear the saved reference sheet and all authored blocks in this browser and in your account\?/,
+		/setForm\(\{ editingId: null, objectiveId: firstObjectiveId, title: '', body: '' \}\)/,
+		/Retry account sync/,
+		/Choose which reference sheet to keep/,
+		/conflict\.canKeepLocal/,
+		/disabled=\{busy\}/
+	]) {
+		assert.match(compilerSource, expectation, `compiler must keep ${expectation}`);
+	}
+	assert.doesNotMatch(compilerSource, /window\.localStorage|practiceStore|supabase\.from/);
+	assert.match(compilerToolSource, /currentUser=\{currentUser\}/);
+	assert.match(appSource, /<CompilerTool[\s\S]*key=\{currentUser\?\.id \?\? 'guest'\}/);
+
+	for (const wrapperPath of [
+		'../src/components/events/anatomy/AnatomyReferenceCompiler.jsx',
+		'../src/components/events/chemlab/ChemistryLabReferenceCompiler.jsx',
+		'../src/components/events/circuitlab/CircuitLabReferenceCompiler.jsx',
+		'../src/components/events/designergenes/DesignerGenesReferenceCompiler.jsx',
+		'../src/components/events/dynamicplanet/DynamicPlanetReferenceCompiler.jsx',
+		'../src/components/events/rocksandminerals/RocksAndMineralsReferenceCompiler.jsx'
+	]) {
+		assert.match(readSource(wrapperPath), /currentUser=\{currentUser\}/, `${wrapperPath} must forward the account`);
+	}
 });

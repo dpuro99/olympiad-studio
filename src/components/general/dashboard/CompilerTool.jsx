@@ -8,7 +8,7 @@ import { dashboardHref } from '../../../routing/siteRoutes.js';
  * moves sheet data between events, because each config owns its own storage key.
  * Changing the event navigates to that compiler's generated URL.
  */
-export default function CompilerTool({ eventId, onCompilerChange }) {
+export default function CompilerTool({ eventId, currentUser, onCompilerChange }) {
   const sources = OBJECTIVE_TRACKER_SOURCES;
   const currentId = sources.some((source) => source.eventId === eventId)
     ? eventId
@@ -46,7 +46,7 @@ export default function CompilerTool({ eventId, onCompilerChange }) {
       </section>
 
       {Compiler ? (
-        <Compiler mod={activeModule} />
+        <Compiler mod={activeModule} currentUser={currentUser} />
       ) : (
         <div className="dashboard-empty" role="alert">
           <i className="ti ti-alert-circle" aria-hidden="true" style={{ fontSize: 22, color: 'var(--color-text-warning)' }} />

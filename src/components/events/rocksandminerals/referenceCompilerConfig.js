@@ -9,6 +9,7 @@ export const rocksAndMineralsReferenceCompilerConfig = {
   eventName: 'Rocks and Minerals',
   division: 'C',
   mode: 'binder',
+  practiceModule: 'reference-binder',
   season: ACTIVE_SEASON,
   storageKey: storageKey('rocksandminerals', 'reference-binder'),
   fileStem: fileStem('rocksandminerals', 'reference-binder'),

@@ -9,6 +9,7 @@ export const chemistryLabReferenceCompilerConfig = {
   eventName: 'Chemistry Lab',
   division: 'C',
   mode: 'sheet',
+  practiceModule: 'reference-sheet',
   season: ACTIVE_SEASON,
   storageKey: storageKey('chemlab', 'reference-sheet'),
   fileStem: fileStem('chemlab', 'reference-sheet'),

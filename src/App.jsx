@@ -380,7 +380,12 @@ export default function App({ route: rawRoute }) {
     }
   } else if (route.kind === 'compiler') {
     RenderComponent = (
-      <CompilerTool eventId={route.eventId} onCompilerChange={handleCompilerChange} />
+      <CompilerTool
+        key={currentUser?.id ?? 'guest'}
+        eventId={route.eventId}
+        currentUser={currentUser}
+        onCompilerChange={handleCompilerChange}
+      />
     );
   } else if (activeModule) {
     if (!clientToolsReady) {

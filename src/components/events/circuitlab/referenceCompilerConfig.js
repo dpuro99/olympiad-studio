@@ -10,6 +10,7 @@ export const circuitLabReferenceCompilerConfig = {
   eventName: 'Circuit Lab',
   division: 'C',
   mode: 'binder',
+  practiceModule: 'reference-binder',
   season: ACTIVE_SEASON,
   storageKey: storageKey('circuitlab', 'reference-binder'),
   fileStem: fileStem('circuitlab', 'reference-binder'),

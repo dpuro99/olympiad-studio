@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import {
   addBlock,
   assembleSheet,
@@ -21,6 +21,7 @@ import {
   updateBlock
 } from './referenceCompilerUtils';
 import { Collapsible, Stepper } from './ui/primitives';
+import { usePracticeSync } from '../../data/usePracticeSync.js';
 
 const WORKFLOW = [
   { label: 'Track objectives' },
@@ -92,57 +93,81 @@ function seasonNotice(config, restored) {
   return parts.join(' ');
 }
 
-export default function ReferenceCompiler({ config }) {
+export default function ReferenceCompiler({ config, currentUser, store }) {
   const seasonYear = config.season.year;
   const [state, setState] = useState(() => createEmptyState(seasonYear));
   const [savedSnapshot, setSavedSnapshot] = useState(() => serializeState(createEmptyState(seasonYear)));
-  const [loaded, setLoaded] = useState(false);
   const [message, setMessage] = useState('');
   const [messageIsError, setMessageIsError] = useState(false);
+  const [restoreNotice, setRestoreNotice] = useState('');
   const [form, setForm] = useState({ editingId: null, objectiveId: '', title: '', body: '' });
   const [levelFilter, setLevelFilter] = useState('all');
   const [pruneConfident, setPruneConfident] = useState(false);
   const importRef = useRef(null);
 
   const objectives = useMemo(() => indexObjectives(config), [config]);
+  const emptySheet = useMemo(() => createEmptyState(seasonYear), [seasonYear]);
+  const normalizeSheet = useCallback((value) => (
+    value && typeof value === 'object' && !Array.isArray(value)
+      ? { ...value, season: seasonYear }
+      : createEmptyState(seasonYear)
+  ), [seasonYear]);
 
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      try {
-        const stored = window.localStorage.getItem(config.storageKey);
-        if (stored) {
-          const parsed = safeParseState(stored);
-          if (parsed.error) {
-            setMessage(parsed.error);
-            setMessageIsError(true);
-          } else {
-            const restored = { ...parsed.value, season: seasonYear };
-            setState(restored);
-            setSavedSnapshot(serializeState(restored));
-            const notice = seasonNotice(config, parsed.value);
-            setMessage(notice
-              ? `Saved reference sheet loaded from this browser. ${notice}`
-              : 'Saved reference sheet loaded from this browser.');
-            setMessageIsError(false);
-          }
-        }
-      } catch {
-        setMessage('Local storage unavailable; you can still print or export a JSON backup.');
-        setMessageIsError(true);
-      } finally {
-        setLoaded(true);
-      }
-    }, 0);
-    return () => window.clearTimeout(timer);
-  }, [config, seasonYear]);
+  // One adapter keeps the shared hook storage-shape-agnostic: compiler sheets
+  // are objects, while the two migrated logs are arrays. It also marks a
+  // restored sheet as saved so the dirty indicator stays honest.
+  const applySheet = useCallback((value) => {
+    const restored = normalizeSheet(value);
+    setState(restored);
+    setSavedSnapshot(serializeState(restored));
+    setRestoreNotice(seasonNotice(config, value));
+    return restored;
+  }, [config, normalizeSheet]);
+
+  const {
+    error: syncError,
+    setError: setSyncError,
+    status,
+    loaded,
+    busy,
+    conflict,
+    retry,
+    canRetry,
+    persist,
+    clearLocal,
+    resolveConflict
+  } = usePracticeSync({
+    storageKey: config.storageKey,
+    eventId: config.eventId,
+    moduleId: config.practiceModule,
+    season: config.season,
+    currentUser,
+    setEntries: applySheet,
+    parsePayload: safeParseState,
+    normalizePayload: normalizeSheet,
+    store,
+    emptyPayload: emptySheet,
+    localLoadedMessage: 'Saved reference sheet loaded from this browser.',
+    localSavedMessage: 'Reference sheet saved in this browser.',
+    localClearedMessage: 'Reference sheet cleared.',
+    localUnavailableMessage: 'Local storage unavailable; you can still print or export a JSON backup.'
+  });
 
   const firstObjectiveId = (config.objectiveGroups[0]?.objectives[0]?.id) || '';
   const selectedObjectiveId = form.objectiveId || firstObjectiveId;
 
-  const cleanMessage = () => { if (message) { setMessage(''); setMessageIsError(false); } };
+  const cleanMessage = () => {
+    if (message || restoreNotice) {
+      setMessage('');
+      setMessageIsError(false);
+      setRestoreNotice('');
+    }
+  };
   const mutate = (updater) => { setState(updater); cleanMessage(); };
 
   const dirty = serializeState(state) !== savedSnapshot;
+  const displayedMessage = [message, restoreNotice, status.message, syncError].filter(Boolean).join(' ');
+  const displayedIsError = messageIsError || status.tone === 'error' || Boolean(syncError);
   const densityPreset = DENSITY_PRESETS.find((preset) => preset.id === state.density) || DENSITY_PRESETS[1];
   const visibleBlocks = selectVisibleBlocks(config, state, { pruneConfident });
   const charCount = countCharacters(visibleBlocks);
@@ -173,12 +198,9 @@ export default function ReferenceCompiler({ config }) {
   };
 
   const save = () => {
-    try {
-      window.localStorage.setItem(config.storageKey, serializeState(state));
-      setSavedSnapshot(serializeState(state));
-      setMessage('Reference sheet saved in this browser.');
-      setMessageIsError(false);
-    } catch {
+    setMessage('');
+    setRestoreNotice('');
+    if (!persist(state)) {
       setMessage('Could not save locally. Print or export a JSON backup instead.');
       setMessageIsError(true);
     }
@@ -214,6 +236,8 @@ export default function ReferenceCompiler({ config }) {
       const notice = seasonNotice(config, parsed.value);
       setMessage(`Backup loaded into the editor.${notice ? ` ${notice}` : ''} Save it to keep it in this browser.`);
       setMessageIsError(false);
+      setSyncError('');
+      setRestoreNotice('');
     };
     reader.onerror = () => {
       setMessage('That file could not be read.');
@@ -223,18 +247,18 @@ export default function ReferenceCompiler({ config }) {
   };
 
   const clearAll = () => {
-    if (!window.confirm('Clear the saved reference sheet and all authored blocks in this browser?')) return;
-    try {
-      window.localStorage.removeItem(config.storageKey);
-    } catch {
-      // Ignore: we still reset the in-memory editor below.
+    const confirmation = currentUser
+      ? 'Clear the saved reference sheet and all authored blocks in this browser and in your account?'
+      : 'Clear the saved reference sheet and all authored blocks in this browser?';
+    if (!window.confirm(confirmation)) return;
+    setMessage('');
+    setRestoreNotice('');
+    if (!clearLocal()) {
+      setMessage('Could not clear the sheet in this browser.');
+      setMessageIsError(true);
+      return;
     }
-    const empty = createEmptyState(seasonYear);
-    setState(empty);
-    setSavedSnapshot(serializeState(empty));
     setForm({ editingId: null, objectiveId: firstObjectiveId, title: '', body: '' });
-    setMessage('Reference sheet cleared.');
-    setMessageIsError(false);
   };
 
   const groupsForDisplay = config.objectiveGroups
@@ -264,7 +288,7 @@ export default function ReferenceCompiler({ config }) {
           <span style={{ color: 'var(--color-text-tertiary)', fontSize: 11, fontWeight: 500 }}>{config.manualReference}</span>
         </div>
         <p style={{ margin: 0, color: 'var(--color-text-secondary)', fontSize: 12, lineHeight: 1.6 }}>
-          Track the manual&rsquo;s objectives and compile the one allowed reference sheet. Content is authored by you and stored only in this browser; nothing is uploaded. This organizer does not replace the official Rules Manual.
+          Track the manual&rsquo;s objectives and compile the one allowed reference sheet. Content is authored by you and saved in this browser; signing in adds an optional account backup. This organizer does not replace the official Rules Manual.
         </p>
         <div style={{ padding: '12px 14px', border: '1px solid var(--color-border-secondary)', borderRadius: 'var(--radius-md)', background: 'var(--color-background-primary)' }}>
           <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
@@ -463,7 +487,12 @@ export default function ReferenceCompiler({ config }) {
               </span>}
         </div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          <button type="button" style={primaryButton} disabled={!loaded || !dirty} onClick={save}>{dirty ? 'Save in this browser' : 'Saved'}</button>
+          <button type="button" style={primaryButton} disabled={!loaded || !dirty || busy} onClick={save}>{dirty ? 'Save in this browser' : 'Saved'}</button>
+          {canRetry && (
+            <button type="button" style={secondaryButton} onClick={retry} disabled={busy}>
+              <i className="ti ti-refresh" aria-hidden="true" style={{ marginRight: 4 }}></i> Retry account sync
+            </button>
+          )}
           <button type="button" style={secondaryButton} onClick={() => window.print()}>
             <i className="ti ti-printer" aria-hidden="true" style={{ marginRight: 4 }}></i> Print sheet
           </button>
@@ -474,15 +503,34 @@ export default function ReferenceCompiler({ config }) {
             <i className="ti ti-upload" aria-hidden="true" style={{ marginRight: 4 }}></i> Import JSON
           </button>
           <input ref={importRef} type="file" accept="application/json,.json" onChange={importJson} style={{ display: 'none' }} />
-          <button type="button" style={{ ...secondaryButton, color: 'var(--color-text-danger)' }} onClick={clearAll}>
+          <button type="button" style={{ ...secondaryButton, color: 'var(--color-text-danger)' }} onClick={clearAll} disabled={busy}>
             <i className="ti ti-trash" aria-hidden="true" style={{ marginRight: 4 }}></i> Clear sheet
           </button>
         </div>
-        {message && <div role={messageIsError ? 'alert' : 'status'} style={{ color: messageIsError ? 'var(--color-text-danger)' : 'var(--color-text-secondary)', fontSize: 11, display: 'flex', alignItems: 'center', gap: 6 }}>
-          {messageIsError ? <i className="ti ti-alert-circle" style={{ fontSize: 13 }} aria-hidden="true"></i> : <i className="ti ti-info-circle" style={{ fontSize: 13 }} aria-hidden="true"></i>}
-          {message}
+        {displayedMessage && <div role={displayedIsError ? 'alert' : 'status'} style={{ color: displayedIsError ? 'var(--color-text-danger)' : 'var(--color-text-secondary)', fontSize: 11, display: 'flex', alignItems: 'center', gap: 6 }}>
+          {displayedIsError ? <i className="ti ti-alert-circle" style={{ fontSize: 13 }} aria-hidden="true"></i> : <i className="ti ti-info-circle" style={{ fontSize: 13 }} aria-hidden="true"></i>}
+          {displayedMessage}
         </div>}
       </section>
+
+      {conflict && (
+        <section style={{ ...cardStyle, display: 'grid', gap: 10, borderColor: 'var(--color-border-danger)' }} role="group" aria-label="Resolve account sync conflict">
+          <h2 style={{ margin: 0, fontSize: 15 }}>Choose which reference sheet to keep</h2>
+          <p style={{ margin: 0, color: 'var(--color-text-secondary)', fontSize: 12, lineHeight: 1.5 }}>
+            {conflict.reason === 'ownership-conflict'
+              ? (conflict.canKeepLocal
+                ? 'This browser’s saved sheet is not linked to an account. Choose whether to back it up here or use the account copy.'
+                : 'This browser’s saved sheet is linked to a different account. Sign in as that account to sync it, or keep the account copy here.')
+              : 'This browser and your account have different copies. The chosen copy replaces both.'}
+          </p>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {conflict.canKeepLocal !== false && (
+              <button type="button" style={secondaryButton} onClick={() => resolveConflict('keep-local')} disabled={busy}>Keep this browser</button>
+            )}
+            <button type="button" style={secondaryButton} onClick={() => resolveConflict('keep-account')} disabled={busy}>Keep account</button>
+          </div>
+        </section>
+      )}
 
       <div className="reference-print-area" aria-hidden="true">
         <h1 style={{ fontSize: 16, margin: '0 0 4px' }}>{config.eventName} {config.division} — reference sheet</h1>

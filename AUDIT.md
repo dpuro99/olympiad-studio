@@ -1,24 +1,24 @@
 # Olympiad Studio — Browser Audit Report
 
-**Date:** 2026-11-29 (Phase 4 local-first account sync + sync-boundary remediation)
-**Scope:** Full sweep (`CI=1 npm run test:e2e -- --reporter=line`), all registered routes and tools plus the new signed-in sync harness.
-**Audited state:** commit `15b3cdf` (`Add local-first account sync for practice logs`, pushed), covering the Phase 4 storage boundary, first two migrated logs, and their review remediation: one `practiceStore` for `practice_records`, a shared `usePracticeSync`, opaque owner tokens, ownership conflicts, stamped clear tombstones, serialized account writes, identity-keyed tool remounts, and unchanged guest mode. The committed Astro static-site/navigation foundation remains in place: real generated URLs, route-driven shell, real anchors, `ClientRouter` swaps with a short fade, and a tool-only skeleton for delayed chunks. This run used the plain full-suite runner, so the baseline file remains `8fb8441`; it was not restamped.
+**Date:** 2026-11-30 (Phase 4 compiler-sheet account sync)
+**Scope:** Full sweep (`CI=1 npm run test:e2e -- --reporter=line`), all registered routes and tools plus the injected signed-in sync harness.
+**Audited state:** working tree on commit `8388af0` with the Phase 4 compiler-sync changes still uncommitted. This extends the already committed `15b3cdf` sync boundary to all six Reference & Study Compiler sheets through `usePracticeSync`: object payload support, signed-in clear tombstones, conflict normalization, restored compiler notices, account-keyed compiler remounts, and unchanged guest mode. The committed Astro static-site/navigation foundation remains in place: real generated URLs, route-driven shell, real anchors, `ClientRouter` swaps with a short fade, and a tool-only skeleton for delayed chunks. This run used the plain full-suite runner, so the baseline file remains `8fb8441`; it was not restamped.
 **Tooling:** Playwright + headless Chromium, driven by the repo's `tests/e2e/` harness; guest mode for app flows and an injected fake `practiceStore` for signed-in sync behavior. No OAuth credentials or real Supabase writes were used.
 
 ## Current-run scope note
 
-This sweep verifies the Phase 4 remediation in the same browser that runs the app. `src/data/usePracticeSync.js` now stores a non-reversible owner token beside the payload in `<payload-key>.sync`, never the Supabase user UUID. Ownerless or foreign browser work is not silently backed up to a different account: it surfaces an explicit ownership conflict. A clear writes a stamped empty tombstone so a failed account clear cannot resurrect old data on reload. Account upserts are serialized, stale results cannot overwrite newer status, and conflict/retry/clear controls are disabled while a write is busy. `App.jsx` passes `currentUser` to active tools and keys them by user id so a signed-in identity change cannot reuse another account's hook state. The new `tests/e2e/specs/phase4-sync.spec.js` mounts the real hook with an injected store to drive those states; the existing guest-mode flows prove that no tool was gated and every localStorage anchor stayed exact.
+This sweep verifies the Phase 4 compiler extension in the same browser that runs the app. `src/data/usePracticeSync.js` stores a non-reversible owner token beside the payload in `<payload-key>.sync`, never the Supabase user UUID, and now carries object payloads for compiler sheets as well as arrays for logs. Ownerless or foreign browser work is not silently backed up to a different account: it surfaces an explicit ownership conflict. A clear writes a stamped empty tombstone (an empty object for sheets) so a failed account clear cannot resurrect old data on reload. Account upserts are serialized, stale results cannot overwrite newer status, and conflict/retry/clear controls are disabled while a write is busy. Sheet adapters still receive the saved shape before normalization, so prior-manual and local-load notices remain visible while both stores are written in the active shape. `App.jsx` passes `currentUser` to active tools and keys them by user id so a signed-in identity change cannot reuse another account's hook state. `tests/e2e/specs/phase4-sync.spec.js` mounts the real hook with an injected store to drive those states; the existing guest-mode flows prove that no tool was gated and every localStorage anchor stayed exact.
 
 ## Summary
 
 | Gate | Result |
 | --- | --- |
-| Playwright E2E — full sweep | **166 / 166 passed** (1 worker) |
-| Playwright E2E — focused re-runs | new sync harness 3/3; EV + Boomilever + resilience + sync 27/27; previously flaky anatomy respiratory flow 1/1 in isolation |
-| Unit tests (`npm test`) | **328 / 328 passed** |
+| Playwright E2E — full sweep | **170 / 170 passed** (1 worker, 8.6m) |
+| Playwright E2E — focused re-runs | phase4-sync + resilience 22/22 after fixes; previously flaky anatomy respiratory flow passed in isolation |
+| Unit tests (`npm test`) | **332 / 332 passed** |
 | Lint (`npm run lint`) | clean |
-| Build (`npm run build`) | success — 38 static pages built in 5.29s |
-| `git diff --check` | clean apart from a pre-existing CRLF normalization warning in `tests/dynamicplanet-freshwater.test.js` |
+| Build (`npm run build`) | success — 38 static pages built |
+| `git diff --check` | clean |
 | Console / page errors / failed requests during E2E | none beyond filtered telemetry noise and the expected document-404 message |
 | Baseline | unchanged at `8fb8441` (plain full-suite run, not the baseline-stamping runner) |
 
@@ -36,12 +36,12 @@ Every registered event workspace and module was opened, visually captured (scree
 - **A11y:** every visible heading has a unique accessible name; interactive affordances have keyboard paths.
 - **Print/PDF:** print stylesheet exercised with `emulateMedia({ media: 'print' })`; compilers emit a real PDF via `page.pdf()` whose extracted text must contain the authored block.
 - **Resilience:** disabled and corrupt `localStorage` per tool, generated-route deep links/reload/history and `/404`, cancelling Clear/Delete confirmations, JSON import/rehydration, and cross-manual sheet notices.
-- **Phase 4 signed-in sync (injected store):** ownerless browser work waits for an explicit first backup and never uploads silently; a record owned by another account cannot be copied into the current account; conflict resolution re-stamps both stores; a failed clear keeps a stamped empty tombstone that survives reload; queued writes and stale results are covered by unit tests. The exact guest anchors (`Run saved in this browser.`, `Build saved in this browser.`, saved-run/build counts) still pass in guest mode, and `requiresAuth`/registry inventory were not changed.
+- **Phase 4 signed-in sync (injected store):** ownerless browser work waits for an explicit first backup and never uploads silently; a record owned by another account cannot be copied into the current account; conflict resolution re-stamps both stores; a failed clear keeps a stamped empty tombstone that survives reload. Compiler-sheet coverage adds account adoption that preserves the object payload, an ownerless sheet that waits for explicit backup, a failed sheet clear whose empty-object tombstone survives reload, and a browser sheet from an older manual that is normalized to the active season in both stores. Queued writes and stale results are covered by unit tests. The exact guest anchors (`Run saved in this browser.`, `Build saved in this browser.`, `Saved reference sheet loaded from this browser.`, saved-run/build counts) still pass in guest mode, and `requiresAuth`/registry inventory were not changed.
 - **Interactive flows driven:** EV score and run logger, course geometry and compliance; Boomilever estimator, build log and structure compliance; Circuit Lab calculators, logic workbench/canvas, LED calculator and hands-on simulator; Chemistry gas laws, kinetics and stoichiometry; Anatomy respiratory data, diagram and process drills; Dynamic Planet freshwater, toolbox and map/hydrograph cases; Designer Genes sequence, genetics and karyotype drills; R&M ID key and specimen drill; WIDI timed relay; all six Reference & Study Compilers.
 
 ## Findings
 
-No new functional defects found in the final green sweep. All 166 tests passed, including the regression guards for previously fixed issues and the generated-page, canonical-metadata, deep-link, history, `/404`, no-loading-flash, delayed-tool-skeleton, Suspense-hydration and sync-boundary coverage:
+No new functional defects found in the final green sweep. All 170 tests passed, including the regression guards for previously fixed issues and the generated-page, canonical-metadata, deep-link, history, `/404`, no-loading-flash, delayed-tool-skeleton, Suspense-hydration and sync-boundary coverage:
 
 - **HIGH (fixed earlier, still guarded)** — blank printed page from `#root { display: none }` in print CSS; `expectPrintSheetRenders()` + real `page.pdf()` text assertion prevent recurrence.
 - **MEDIUM (fixed earlier, still guarded)** — ~11 px mobile sidebar overflow at 375 px; `expectNoHorizontalOverflow(page, 375)` runs on every module.
@@ -59,6 +59,8 @@ No new functional defects found in the final green sweep. All 166 tests passed, 
 - **MEDIUM (fixed in this sweep, still guarded)** — deleting local data after a failed account clear could resurrect the old account row on reload. `clearLocal` now writes a stamped empty tombstone, and a browser test reloads and asserts no conflict or save attempt.
 - **MEDIUM (fixed in this sweep, still guarded)** — overlapping account writes could let a stale result overwrite newer status/retry state. `createWriteQueue` serializes writes and `generationRef` rejects stale results; the queue unit test uses explicit start gates and the hook clears stale "sync unavailable" text on a later first-backup success.
 - **LOW (fixed in this sweep, still guarded)** — conflict/retry/clear controls remained actionable while a sync was in flight, and signed-in tool state could survive an account switch. Controls are `disabled={busy}` and active tools are keyed by `currentUser?.id ?? 'guest'`.
+- **MEDIUM (fixed in this sweep, still guarded)** — compiler-sheet adapters were receiving only the normalized active-season payload, so a saved sheet's prior-manual and local-load notices disappeared. `usePracticeSync` now keeps its writable ref normalized but passes the raw saved payload to the adapter, and the browser flows assert the exact compiler notices alongside sync status.
+- **MEDIUM (fixed in this sweep, still guarded)** — the injected sheet harness recreated its normalize callback on every render, restarting the load effect, overwriting account/failed-clear status, and preventing the first-backup call from settling. The callback is now memoized; account adoption, ownerless backup, failed clear, and older-manual normalization each have a focused browser assertion.
 - **INFO — audit hygiene:** full sweeps are trusted only against a fresh dev server; this repo's OneDrive mount has previously served stale modules/CSS from long-lived Vite processes. No Chrome processes were touched. One long run exposed a screenshot wait stalling on a font request, so `captureSnapshot` now allows 30 s for audit screenshots; the same anatomy flow passed in isolation and the final full sweep was green.
 - **INFO — plain runner does not stamp the baseline.** The baseline remains `8fb8441`; use `npm run test:e2e:changed -- full` when a stamped baseline is required.
 

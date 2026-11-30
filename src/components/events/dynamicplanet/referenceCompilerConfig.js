@@ -10,6 +10,7 @@ export const dynamicPlanetReferenceCompilerConfig = {
   eventName: 'Dynamic Planet',
   division: 'C',
   mode: 'binder',
+  practiceModule: 'reference-binder',
   season: ACTIVE_SEASON,
   storageKey: storageKey('dynamicplanet', 'reference-binder'),
   fileStem: fileStem('dynamicplanet', 'reference-binder'),

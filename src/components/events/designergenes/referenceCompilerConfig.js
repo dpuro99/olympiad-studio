@@ -9,6 +9,7 @@ export const designerGenesReferenceCompilerConfig = {
   eventName: 'Designer Genes',
   division: 'C',
   mode: 'sheet',
+  practiceModule: 'reference-sheet',
   season: ACTIVE_SEASON,
   storageKey: storageKey('designergenes', 'reference-sheet'),
   fileStem: fileStem('designergenes', 'reference-sheet'),
