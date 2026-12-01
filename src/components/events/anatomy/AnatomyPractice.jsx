@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { buildNotesCsv, safeParseNotes, STORAGE_KEY, SYSTEMS } from './anatomyNotes';
-import { LEGACY_STORAGE_KEYS, readStorageWithLegacy } from '../../../seasons/storageKeys.js';
+import { LEGACY_STORAGE_KEYS } from '../../../seasons/storageKeys.js';
 import { ACTIVE_SEASON } from '../../../seasons/manifest.js';
+import { usePracticeSync } from '../../../data/usePracticeSync.js';
 import {
   Button,
   Card,
@@ -21,47 +22,37 @@ const WORKFLOW = [
   { label: 'Save & export' }
 ];
 
-export default function AnatomyPractice() {
+export default function AnatomyPractice({ currentUser }) {
   const [systemId, setSystemId] = useState('respiratory');
   const [label, setLabel] = useState('');
   const [focus, setFocus] = useState('');
   const [notesText, setNotesText] = useState('');
   const [savedNotes, setSavedNotes] = useState([]);
-  const [message, setMessage] = useState('');
-  const [messageIsError, setMessageIsError] = useState(false);
-  const [loaded, setLoaded] = useState(false);
-
-  useEffect(() => {
-    let cancelled = false;
-    const timer = window.setTimeout(() => {
-      try {
-        const stored = readStorageWithLegacy(STORAGE_KEY, LEGACY_STORAGE_KEYS.anatomyNotebook);
-        if (stored) {
-          const parsed = safeParseNotes(stored);
-          if (parsed.error) {
-            if (!cancelled) {
-              setMessage(parsed.error);
-              setMessageIsError(true);
-            }
-          } else if (!cancelled) {
-            setSavedNotes(parsed.value.notes || []);
-            setMessage('Saved anatomy notes loaded from this browser.');
-          }
-        }
-      } catch {
-        if (!cancelled) {
-          setMessage('Local storage unavailable; you can still export notes as CSV.');
-          setMessageIsError(true);
-        }
-      } finally {
-        if (!cancelled) setLoaded(true);
-      }
-    }, 0);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, []);
+  const [clearNotice, setClearNotice] = useState('');
+  const {
+    error: syncError,
+    status,
+    loaded,
+    busy,
+    clearStatus,
+    announce,
+    persist,
+    clearLocal
+  } = usePracticeSync({
+    storageKey: STORAGE_KEY,
+    legacyKey: LEGACY_STORAGE_KEYS.anatomyNotebook,
+    eventId: 'anatomy',
+    moduleId: 'notebook',
+    season: ACTIVE_SEASON,
+    currentUser,
+    setEntries: setSavedNotes,
+    parsePayload: safeParseNotes,
+    localSavedMessage: 'Note saved in this browser.',
+    localClearedMessage: 'Notes cleared.',
+    localLoadedMessage: 'Saved anatomy notes loaded from this browser.',
+    localUnavailableMessage: 'Local storage unavailable; you can still export notes as CSV.',
+    emptyPayload: { notes: [] }
+  });
 
   const systemLabel = (id) => SYSTEMS.find((s) => s.id === id)?.label || id;
   const currentStep = notesText.trim() ? 2 : (label.trim() || focus.trim() ? 1 : 0);
@@ -71,17 +62,10 @@ export default function AnatomyPractice() {
   const saveNotes = () => {
     const entry = { systemId, label, focus, notes: notesText };
     const updated = [entry, ...savedNotes];
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ notes: updated }));
-      setSavedNotes(updated);
+    if (persist(updated)) {
       setLabel('');
       setFocus('');
       setNotesText('');
-      setMessage('Note saved in this browser.');
-      setMessageIsError(false);
-    } catch {
-      setMessage('Could not save locally. Export notes as CSV instead.');
-      setMessageIsError(true);
     }
   };
 
@@ -94,23 +78,18 @@ export default function AnatomyPractice() {
     link.download = `anatomy-c-${ACTIVE_SEASON.year}-notes.csv`;
     link.click();
     URL.revokeObjectURL(url);
-    setMessage('Notes exported as CSV. The file contains only your entered notes.');
-    setMessageIsError(false);
+    announce('Notes exported as CSV. The file contains only your entered notes.');
   };
 
   const clearNotes = () => {
     if (!window.confirm('Clear all saved anatomy notes in this browser?')) return;
-    try {
-      window.localStorage.removeItem(STORAGE_KEY);
-      window.localStorage.removeItem(LEGACY_STORAGE_KEYS.anatomyNotebook);
-      setSavedNotes([]);
-      setMessage('Notes cleared.');
-      setMessageIsError(false);
-    } catch {
-      setMessage('Could not clear saved notes.');
-      setMessageIsError(true);
-    }
+    clearLocal();
+    setClearNotice('Notes cleared.');
+    setTimeout(() => setClearNotice(''), 3000);
   };
+
+  const displayedMessage = [status.message, syncError, clearNotice].filter(Boolean).join(' ');
+  const displayedIsError = status.tone === 'error' || Boolean(syncError);
 
   return (
     <div style={{ display: 'grid', gap: 16, maxWidth: 720 }}>
@@ -121,7 +100,7 @@ export default function AnatomyPractice() {
         steps={[
           'Choose the system, then add a note label and a focus/topic.',
           `Record observations, questions, or verified facts from the ${ACTIVE_SEASON.year} manual.`,
-          'Save in this browser profile (notes are stored locally, not uploaded). Export as CSV when needed.'
+          'Save in this browser profile. Signing in adds an optional account backup.'
         ]}
       />
 
@@ -129,18 +108,18 @@ export default function AnatomyPractice() {
         <Stepper steps={WORKFLOW} currentStep={currentStep} />
         <form onSubmit={(e) => { e.preventDefault(); if (loaded) saveNotes(); }} style={{ display: 'grid', gap: 14 }}>
         <SectionHeading as="h3" style={{ fontSize: 15 }}>Add a note</SectionHeading>
-        <SelectField label="System" value={systemId} onChange={(event) => { setSystemId(event.target.value); setMessage(''); }}>
+        <SelectField label="System" value={systemId} onChange={(event) => { setSystemId(event.target.value); clearStatus(); }}>
           {SYSTEMS.map((system) => <option key={system.id} value={system.id}>{system.label}</option>)}
         </SelectField>
-        <TextField label="Note label" value={label} onChange={(event) => { setLabel(event.target.value); setMessage(''); }} placeholder="e.g. respiratory disorders" />
-        <TextField label="Focus / topic" value={focus} onChange={(event) => { setFocus(event.target.value); setMessage(''); }} placeholder="e.g. asthma mechanism" />
-        <TextAreaField label="Notes" rows={4} value={notesText} onChange={(event) => { setNotesText(event.target.value); setMessage(''); }} placeholder={`Record observations, questions, or verified facts from the ${ACTIVE_SEASON.year} manual.`} />
+        <TextField label="Note label" value={label} onChange={(event) => { setLabel(event.target.value); clearStatus(); }} placeholder="e.g. respiratory disorders" />
+        <TextField label="Focus / topic" value={focus} onChange={(event) => { setFocus(event.target.value); clearStatus(); }} placeholder="e.g. asthma mechanism" />
+        <TextAreaField label="Notes" rows={4} value={notesText} onChange={(event) => { setNotesText(event.target.value); clearStatus(); }} placeholder={`Record observations, questions, or verified facts from the ${ACTIVE_SEASON.year} manual.`} />
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          <Button type="submit" variant="primary" disabled={!loaded} style={{ padding: '9px 12px' }}>{loaded ? 'Save in this browser' : 'Loading saved notes…'}</Button>
+          <Button type="submit" variant="primary" disabled={!loaded || busy} style={{ padding: '9px 12px' }}>{busy ? 'Saving…' : loaded ? 'Save in this browser' : 'Loading saved notes…'}</Button>
           <Button type="button" onClick={exportCsv} style={{ padding: '9px 12px' }}>Export CSV</Button>
-          <Button type="button" variant="danger" onClick={clearNotes} style={{ padding: '9px 12px' }}>Clear notes</Button>
+          <Button type="button" variant="danger" onClick={clearNotes} disabled={busy} style={{ padding: '9px 12px' }}>Clear notes</Button>
         </div>
-        {message && <StatusMessage tone={messageIsError ? 'error' : 'status'}>{message}</StatusMessage>}
+        <StatusMessage tone={displayedIsError ? 'error' : 'status'}>{displayedMessage}</StatusMessage>
         </form>
       </Card>
 

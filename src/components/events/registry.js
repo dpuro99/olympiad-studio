@@ -131,7 +131,8 @@ export const EVENT_REGISTRY = {
       eventName: 'Anatomy and Physiology',
       manualReference: 'Division C Rules Manual, pp. C3–C5',
       eventUrl: 'https://www.soinc.org/anatomy-and-physiology-c',
-      rulesUrl: ACTIVE_SEASON.rulesUrl
+      rulesUrl: ACTIVE_SEASON.rulesUrl,
+      practiceModule: 'notebook'
     }, {
       id: 'anatomy-reference-compiler',
       stage: 'prepare',
@@ -255,7 +256,8 @@ export const EVENT_REGISTRY = {
       eventName: 'Chemistry Lab',
       manualReference: 'Division C Rules Manual, §3.f.i, p. C14',
       eventUrl: 'https://www.soinc.org/chemistry-lab-c-0',
-      rulesUrl: ACTIVE_SEASON.rulesUrl
+      rulesUrl: ACTIVE_SEASON.rulesUrl,
+      practiceModule: 'kinetics'
     }, {
       id: 'stoichiometry',
       stage: 'practice',

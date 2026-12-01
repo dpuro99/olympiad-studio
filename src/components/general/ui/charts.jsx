@@ -33,7 +33,7 @@ function tickText(x, y, text, anchor) {
 }
 
 // Shared frame: axes, ticks, and the pixel scales handed to the children render fn.
-function Frame({ xDomain, yDomain, caption, xLabel, yLabel, hideXAxis = false, children }) {
+function Frame({ xDomain, yDomain, caption, xLabel, yLabel, hideXAxis = false, children, alt }) {
   const x = linearScale(xDomain, [VIEW.l, VIEW.l + PLOT_W]);
   const y = linearScale(yDomain, [VIEW.t + PLOT_H, VIEW.t]);
   const xTicks = niceTicks(xDomain[0], xDomain[1], 4);
@@ -42,7 +42,7 @@ function Frame({ xDomain, yDomain, caption, xLabel, yLabel, hideXAxis = false, c
     <svg
       viewBox={`0 0 ${VIEW.w} ${VIEW.h}`}
       role="img"
-      aria-label={caption || 'Chart'}
+      aria-label={alt || caption || 'Chart'}
       preserveAspectRatio="xMidYMid meet"
       style={{ width: '100%', maxWidth: 440, height: 'auto', display: 'block' }}
     >
@@ -87,14 +87,14 @@ function collectExtent(series, axis) {
 // Line chart over one or more series. Useful where the x axis is a quantity
 // (time, pressure) and live recomputation matters: the path is rebuilt every
 // render from the current points.
-export function LineChart({ series, points, caption, xLabel, yLabel, xDomain, yDomain, showDots = true }) {
+export function LineChart({ series, points, caption, xLabel, yLabel, xDomain, yDomain, showDots = true, alt }) {
   const entries = normaliseSeries({ series, points });
   const xs = collectExtent(entries, 'x');
   const ys = collectExtent(entries, 'y');
   const xd = xDomain || xs;
   const yd = yDomain || ys;
   return (
-    <Frame xDomain={xd} yDomain={yd} caption={caption} xLabel={xLabel} yLabel={yLabel}>
+    <Frame xDomain={xd} yDomain={yd} caption={caption} xLabel={xLabel} yLabel={yLabel} alt={alt}>
       {({ x, y }) => (
         <>
           {entries.map((entry, index) => {
