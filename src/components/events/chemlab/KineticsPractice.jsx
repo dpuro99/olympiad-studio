@@ -9,6 +9,7 @@ import {
 } from './experimentNotebook';
 import { ACTIVE_SEASON } from '../../../seasons/manifest.js';
 import { usePracticeSync } from '../../../data/usePracticeSync.js';
+import SyncConflictCard from '../../general/ui/SyncConflictCard.jsx';
 import {
   Button, Card, Collapsible, SectionHeading,
   SelectField, StatusMessage, Stepper, TextAreaField, TextField, ToolHeader
@@ -60,10 +61,12 @@ export default function KineticsPractice({ currentUser }) {
     status,
     loaded,
     busy,
+    conflict,
     clearStatus,
     announce,
     persist,
-    clearLocal
+    clearLocal,
+    resolveConflict
   } = usePracticeSync({
     storageKey: EXPERIMENT_STORAGE_KEY,
     eventId: 'chemlab',
@@ -146,6 +149,13 @@ export default function KineticsPractice({ currentUser }) {
           'Enter the units and conditions held constant, then record trial measurements.',
           'The tool computes observed rates live and plots them. Save locally; signing in adds an optional account backup.'
         ]}
+      />
+
+      <SyncConflictCard
+        conflict={conflict}
+        busy={busy}
+        onResolve={resolveConflict}
+        title="Choose which experiment notebook to keep"
       />
 
       <Card style={{ display: 'grid', gap: 0 }}>

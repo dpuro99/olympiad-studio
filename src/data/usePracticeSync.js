@@ -41,6 +41,7 @@ export function usePracticeSync({
 	const hasLocalRef = useRef(false);
 	const mountedRef = useRef(true);
 	const generationRef = useRef(0);
+	const syncTimerRef = useRef(null);
 	const currentUserId = currentUser?.id ?? null;
 	const currentOwnerToken = currentUserId ? syncOwnerToken(currentUserId) : null;
 	const writeQueue = useMemo(() => createWriteQueue((payload) => store.savePracticeRecord(
@@ -55,7 +56,10 @@ export function usePracticeSync({
 
 	useEffect(() => {
 		mountedRef.current = true;
-		return () => { mountedRef.current = false; };
+		return () => {
+			mountedRef.current = false;
+			if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
+		};
 	}, []);
 
 	useEffect(() => {
@@ -118,7 +122,7 @@ export function usePracticeSync({
 		}
 	}, [storageKey, setEntries, currentUserId, normalize]);
 
-	const syncToAccount = useCallback(async (data, clientUpdatedAt, successMessage = SYNC_MESSAGES.accountSaved, failureMessage = localAccountFailedMessage) => {
+	const syncToAccount = useCallback(async (data, clientUpdatedAt, successMessage = SYNC_MESSAGES.accountSaved, failureMessage = localAccountFailedMessage, localMessage = localSavedMessage) => {
 		if (!currentUserId) return;
 		const generation = (generationRef.current += 1);
 		setBusy(true);
@@ -126,7 +130,7 @@ export function usePracticeSync({
 		const { result, latest } = await writeQueue.enqueue({ data, clientUpdatedAt });
 		if (!mountedRef.current || !latest || generation !== generationRef.current) return;
 		const outcome = saveOutcome(result, {
-			localSaved: localSavedMessage,
+			localSaved: localMessage,
 			accountSaved: successMessage,
 			accountFailed: failureMessage
 		});
@@ -201,15 +205,36 @@ export function usePracticeSync({
 		return () => { cancelled = true; };
 	}, [currentUserId, currentOwnerToken, loaded, eventId, moduleId, season, parsePayload, writeLocal, syncToAccount, store]);
 
-	const persist = useCallback((data) => {
+	/**
+	 * `quiet` keeps an auto-persisting tool from announcing every keystroke;
+	 * `debounceMs` delays only the account write (localStorage is always
+	 * written synchronously so a reload can never lose the last edit).
+	 */
+	const persist = useCallback((data, options = {}) => {
+		const quiet = options.quiet === true;
+		const debounceMs = Number(options.debounceMs) > 0 ? Number(options.debounceMs) : 0;
 		const clientUpdatedAt = new Date().toISOString();
 		const value = normalize(data);
 		if (!writeLocal(value, clientUpdatedAt)) return false;
 		setConflict(null);
-		setStatus({ message: localSavedMessage, tone: 'status' });
-		void syncToAccount(value, clientUpdatedAt, localAccountSavedMessage);
+		if (!quiet) setStatus({ message: localSavedMessage, tone: 'status' });
+		const runSync = () => {
+			void syncToAccount(
+				value,
+				clientUpdatedAt,
+				quiet ? '' : localAccountSavedMessage,
+				localAccountFailedMessage,
+				quiet ? '' : localSavedMessage
+			);
+		};
+		if (debounceMs) {
+			if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
+			syncTimerRef.current = window.setTimeout(runSync, debounceMs);
+		} else {
+			runSync();
+		}
 		return true;
-	}, [writeLocal, syncToAccount, normalize, localSavedMessage, localAccountSavedMessage]);
+	}, [writeLocal, syncToAccount, normalize, localSavedMessage, localAccountSavedMessage, localAccountFailedMessage]);
 
 	const clearLocal = useCallback(() => {
 		const clientUpdatedAt = new Date().toISOString();

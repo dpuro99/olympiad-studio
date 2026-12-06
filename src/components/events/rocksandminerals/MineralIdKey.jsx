@@ -1,6 +1,9 @@
 import { useMemo, useRef, useState } from 'react';
 import { ACTIVE_DATA } from '../../../seasons/active.js';
+import { ACTIVE_SEASON } from '../../../seasons/manifest.js';
 import { fileStem } from '../../../seasons/storageKeys.js';
+import { usePracticeSync } from '../../../data/usePracticeSync.js';
+import SyncConflictCard from '../../general/ui/SyncConflictCard.jsx';
 import {
   ACID_OPTIONS,
   CHEMICAL_CLASSES,
@@ -60,18 +63,6 @@ const COMMON_CLEAVAGE = CLEAVAGE_OPTIONS;
 const COMMON_STREAK = STREAK_OPTIONS.slice(0, 5);
 const MORE_STREAK = STREAK_OPTIONS.slice(5);
 
-function loadAuthored() {
-  try {
-    const serialized = window.localStorage.getItem(SPECIMEN_STORAGE_KEY);
-    if (serialized === null) return { authored: {}, error: '' };
-    const parsed = safeParseAuthored(serialized);
-    if (parsed.error) return { authored: {}, error: parsed.error };
-    return { authored: parsed.value, error: '' };
-  } catch {
-    return { authored: {}, error: 'Local storage is unavailable in this browser, so property records cannot be saved or restored.' };
-  }
-}
-
 function PropertyChips({ card }) {
   const readouts = propertyReadouts(card);
   if (!readouts.length) return <HelpText>No properties recorded yet.</HelpText>;
@@ -96,15 +87,35 @@ function CandidateRow({ card, onEdit, conflict }) {
   );
 }
 
-export default function MineralIdKey() {
-  const [initial] = useState(loadAuthored);
-  const [authored, setAuthored] = useState(initial.authored);
-  const [storageError, setStorageError] = useState(initial.error);
+export default function MineralIdKey({ currentUser }) {
+  const [authored, setAuthored] = useState({});
   const [includeState, setIncludeState] = useState(false);
   const [criteria, setCriteria] = useState(createCriteria);
   const [editingId, setEditingId] = useState('');
   const [message, setMessage] = useState({ text: '', error: false });
   const importRef = useRef(null);
+
+  const {
+    error: storageError,
+    status,
+    busy,
+    conflict,
+    canRetry,
+    retry,
+    persist,
+    clearLocal,
+    resolveConflict
+  } = usePracticeSync({
+    storageKey: SPECIMEN_STORAGE_KEY,
+    eventId: 'rocksandminerals',
+    moduleId: 'specimen-cards',
+    season: ACTIVE_SEASON,
+    currentUser,
+    setEntries: setAuthored,
+    parsePayload: safeParseAuthored,
+    localUnavailableMessage: 'Local storage is unavailable in this browser, so property records cannot be saved or restored.',
+    emptyPayload: {}
+  });
 
   const cards = useMemo(() => buildCards(authored), [authored]);
   const visible = useMemo(() => cardsInScope(cards, includeState), [cards, includeState]);
@@ -113,16 +124,14 @@ export default function MineralIdKey() {
   const ranked = useMemo(() => rankCandidates(visible, criteria), [visible, criteria]);
   const editingCard = editingId ? cards.find((card) => card.id === editingId) : null;
 
-  const persist = (next) => { setAuthored(next); try { window.localStorage.setItem(SPECIMEN_STORAGE_KEY, JSON.stringify(next)); setStorageError(''); return true; } catch { setStorageError('Local storage is unavailable, so this change is kept for this session only.'); return false; } };
-
   const setCriterion = (key, value) => { setCriteria((current) => ({ ...current, [key]: value })); setMessage({ text: '', error: false }); };
   const toggleTag = (key, id) => { setCriteria((current) => { const selected = current[key]; return { ...current, [key]: selected.includes(id) ? selected.filter((tag) => tag !== id) : [...selected, id] }; }); setMessage({ text: '', error: false }); };
   const startEditing = (id) => { if (!cards.some((entry) => entry.id === id)) return; setEditingId(id); setMessage({ text: '', error: false }); };
   const cancelEditing = () => { setEditingId(''); };
-  const saveProperties = (properties) => { if (!editingCard) return; const saved = persist({ ...authored, [editingCard.id]: properties }); setMessage({ text: saved ? `Properties saved for ${editingCard.name}.` : `Properties for ${editingCard.name} updated for this session; local storage is unavailable.`, error: !saved }); cancelEditing(); };
+  const saveProperties = (properties) => { if (!editingCard) return; const saved = persist({ ...authored, [editingCard.id]: properties }, { quiet: true }); setMessage({ text: saved ? `Properties saved for ${editingCard.name}.` : `Properties for ${editingCard.name} updated for this session; local storage is unavailable.`, error: !saved }); cancelEditing(); };
   const exportCsv = () => { const blob = new Blob([buildCardsCsv(cards)], { type: 'text/csv;charset=utf-8' }); const url = URL.createObjectURL(blob); const link = document.createElement('a'); link.href = url; link.download = `${fileStem('rocksandminerals', 'specimen-cards')}.csv`; link.click(); URL.revokeObjectURL(url); setMessage({ text: 'Mineral list exported as CSV with the properties you have recorded.', error: false }); };
-  const importCsv = async (event) => { const file = event.target.files?.[0]; event.target.value = ''; if (!file) return; try { const text = await file.text(); const result = importCardsCsv(text); if (result.error) { setMessage({ text: result.error, error: true }); return; } const next = { ...authored, ...result.authored }; const saved = persist(next); const parts = [`Imported properties for ${result.applied.length} mineral${result.applied.length === 1 ? '' : 's'}.`]; if (result.skipped.length) parts.push(`Ignored ${result.skipped.length} unknown name${result.skipped.length === 1 ? '' : 's'}: ${result.skipped.slice(0, 4).join(', ')}${result.skipped.length > 4 ? '…' : ''}.`); if (result.ignoredValues) parts.push(`${result.ignoredValues} value${result.ignoredValues === 1 ? '' : 's'} were not recognised and were left blank.`); if (!saved) parts.push('Local storage is unavailable, so this import is kept for this session only.'); setMessage({ text: parts.join(' '), error: false }); } catch { setMessage({ text: 'That file could not be read. Export the CSV first, then fill it in and import it back.', error: true }); } };
-  const clearAll = () => { if (!window.confirm('Delete every recorded mineral property in this browser?')) return; try { window.localStorage.removeItem(SPECIMEN_STORAGE_KEY); setStorageError(''); setAuthored({}); setMessage({ text: 'Recorded mineral properties cleared.', error: false }); } catch { setMessage({ text: 'Local storage is unavailable, so saved properties could not be cleared.', error: true }); } cancelEditing(); };
+  const importCsv = async (event) => { const file = event.target.files?.[0]; event.target.value = ''; if (!file) return; try { const text = await file.text(); const result = importCardsCsv(text); if (result.error) { setMessage({ text: result.error, error: true }); return; } const next = { ...authored, ...result.authored }; const saved = persist(next, { quiet: true }); const parts = [`Imported properties for ${result.applied.length} mineral${result.applied.length === 1 ? '' : 's'}.`]; if (result.skipped.length) parts.push(`Ignored ${result.skipped.length} unknown name${result.skipped.length === 1 ? '' : 's'}: ${result.skipped.slice(0, 4).join(', ')}${result.skipped.length > 4 ? '…' : ''}.`); if (result.ignoredValues) parts.push(`${result.ignoredValues} value${result.ignoredValues === 1 ? '' : 's'} were not recognised and were left blank.`); if (!saved) parts.push('Local storage is unavailable, so this import is kept for this session only.'); setMessage({ text: parts.join(' '), error: false }); } catch { setMessage({ text: 'That file could not be read. Export the CSV first, then fill it in and import it back.', error: true }); } };
+  const clearAll = () => { if (!window.confirm('Delete every recorded mineral property in this browser?')) return; const cleared = clearLocal(); setMessage({ text: cleared ? 'Recorded mineral properties cleared.' : 'Recorded mineral properties could not be cleared.', error: !cleared }); cancelEditing(); };
 
   const recordedCards = visible.filter((card) => hasRecordedProperties(card.properties));
   const candidateCards = active ? ranked.matched.map((entry) => entry.card) : recordedCards;
@@ -135,7 +144,20 @@ export default function MineralIdKey() {
         manualReference={MINERAL_KEY.citation}
       />
 
+      <SyncConflictCard
+        conflict={conflict}
+        busy={busy}
+        onResolve={resolveConflict}
+        title="Choose which mineral records to keep"
+      />
+
       {storageError && <StatusMessage tone="error">{storageError}</StatusMessage>}
+      {status.tone === 'error' && status.message && <StatusMessage tone="error">{status.message}</StatusMessage>}
+      {canRetry && !busy && (
+        <div>
+          <Button onClick={retry} disabled={busy}>Retry account sync</Button>
+        </div>
+      )}
 
       {/* ── MAIN FLOW: Observations → Candidates ── */}
       <Card style={{ display: 'grid', gap: 12 }}>
@@ -271,7 +293,7 @@ export default function MineralIdKey() {
         <Button onClick={exportCsv} style={{ padding: '4px 10px', fontSize: 11 }}>Export CSV</Button>
         <Button onClick={() => importRef.current?.click()} style={{ padding: '4px 10px', fontSize: 11 }}>Import CSV</Button>
         <input ref={importRef} type="file" accept="text/csv,.csv" onChange={importCsv} style={{ display: 'none' }} />
-        <Button variant="danger" onClick={clearAll} disabled={coverage.recorded === 0} style={{ padding: '4px 10px', fontSize: 11 }}>Clear all</Button>
+        <Button variant="danger" onClick={clearAll} disabled={coverage.recorded === 0 || busy} style={{ padding: '4px 10px', fontSize: 11 }}>Clear all</Button>
         {message.text && <StatusMessage tone={message.error ? 'error' : 'status'} style={{ marginLeft: 'auto' }}>{message.text}</StatusMessage>}
       </div>
     </div>

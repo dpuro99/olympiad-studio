@@ -11,6 +11,9 @@ import {
   buildObjectiveTracker,
   filterObjectiveRows
 } from './objectiveTrackerUtils.js';
+import { composeSheetCopies } from './trackerAccountUtils.js';
+import { syncMetaKey } from '../../../data/practiceUtils.js';
+import { practiceStore } from '../../../data/practiceStore.js';
 import { compilerHref } from '../../../routing/siteRoutes.js';
 
 const chipStyle = {
@@ -207,35 +210,73 @@ function ObjectiveReviewDialog({
 
 /**
  * A compact, read-only study rollup embedded in the dashboard rail. It reads
- * only the scoped compilers' saved sheets; an unreadable or stale sheet is
- * announced rather than reported as empty.
+ * the scoped compilers' saved sheets from this browser and, for a signed-in
+ * student, the account backup behind them. An unreadable, stale or unreachable
+ * sheet is announced rather than reported as empty.
  */
-export default function DashboardTracker({ sources }) {
+export default function DashboardTracker({ sources, currentUser = null }) {
   const keys = useMemo(() => sources.map((source) => source.config.storageKey), [sources]);
   const keysSignature = keys.join('|');
+  const currentUserId = currentUser?.id ?? null;
   const [stored, setStored] = useState({});
   const [storageUnavailable, setStorageUnavailable] = useState(false);
+  const [accountUnavailable, setAccountUnavailable] = useState(false);
+  const [pendingChoices, setPendingChoices] = useState(0);
 
   useEffect(() => {
-    const timer = window.setTimeout(() => {
-      const reads = {};
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      const localReads = {};
       let unavailable = false;
       for (const source of sources) {
         try {
-          const value = window.localStorage.getItem(source.config.storageKey);
-          if (value) reads[source.eventId] = value;
+          localReads[source.eventId] = {
+            raw: window.localStorage.getItem(source.config.storageKey),
+            meta: window.localStorage.getItem(syncMetaKey(source.config.storageKey))
+          };
         } catch {
           // A denied read must never be presented as an empty browser.
           unavailable = true;
         }
       }
+
+      // Guests never touch the network; the account copy is an opt-in backup.
+      const remoteRecords = {};
+      let accountFailed = false;
+      if (currentUserId) {
+        const results = await Promise.all(sources.map(async (source) => {
+          try {
+            const result = await practiceStore.loadPracticeRecord(
+              source.eventId,
+              source.config.practiceModule,
+              source.config.season
+            );
+            return [source.eventId, result];
+          } catch {
+            return [source.eventId, { ok: false, reason: 'offline' }];
+          }
+        }));
+        for (const [eventId, result] of results) {
+          if (result.ok) remoteRecords[eventId] = result.data;
+          else if (result.reason !== 'unauthenticated') accountFailed = true;
+        }
+      }
+      if (cancelled) return;
+
+      const composed = composeSheetCopies({ sources, localReads, remoteRecords, currentUser });
+      setStored(composed.stored);
+      setPendingChoices(composed.pendingChoices);
       setStorageUnavailable(unavailable);
-      setStored(reads);
+      setAccountUnavailable(accountFailed);
     }, 0);
-    return () => window.clearTimeout(timer);
-    // keysSignature changes only when the set of scoped compilers changes.
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+    // keysSignature changes only when the set of scoped compilers changes, and
+    // currentUserId only when the signed-in account does.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [keysSignature]);
+  }, [keysSignature, currentUserId]);
 
   const tracker = useMemo(() => buildObjectiveTracker(sources, stored), [sources, stored]);
   const [statusFilter, setStatusFilter] = useState('all');
@@ -256,10 +297,22 @@ export default function DashboardTracker({ sources }) {
           <h2 id="study-progress-heading" className="dashboard-tracker-title">Study progress</h2>
           <p className="dashboard-subtitle">
             From sheets you saved in the Reference &amp; Study Compiler. Unsaved edits don't appear here.
+            {currentUserId ? ' Sheets backed up to your account are included.' : ''}
           </p>
         </div>
         <span className="dashboard-stage-chip">Read only</span>
       </div>
+
+      {accountUnavailable && (
+        <StatusMessage tone="error">
+          Your account backup could not be reached, so these counts come from this browser only.
+        </StatusMessage>
+      )}
+      {pendingChoices > 0 && (
+        <StatusMessage>
+          {pendingChoices} saved sheet{pendingChoices === 1 ? ' has' : 's have'} a different copy in your account. Open the compiler to choose which one to keep.
+        </StatusMessage>
+      )}
 
       {storageUnavailable && (
         <StatusMessage tone="error">This browser blocked reading saved sheets, so these counts may be incomplete.</StatusMessage>

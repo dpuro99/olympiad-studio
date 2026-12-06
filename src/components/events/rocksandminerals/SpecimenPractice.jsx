@@ -2,6 +2,9 @@
 // One flow: configure deck → drill. Missed list & recording are secondary, collapsed.
 import { useMemo, useState } from 'react';
 import { ACTIVE_DATA } from '../../../seasons/active.js';
+import { ACTIVE_SEASON } from '../../../seasons/manifest.js';
+import { usePracticeSync } from '../../../data/usePracticeSync.js';
+import SyncConflictCard from '../../general/ui/SyncConflictCard.jsx';
 import {
   CHEMICAL_CLASSES,
   buildCards,
@@ -45,18 +48,6 @@ const chipStyle = { display: 'inline-block', padding: '2px 7px', borderRadius: 9
 const badgeStyle = { ...chipStyle, borderColor: 'var(--color-border-info)', background: 'var(--color-background-info)', color: 'var(--color-text-info)' };
 const listStyle = { listStyle: 'none', margin: 0, padding: 0, display: 'grid', gap: 10 };
 const choiceGrid = { display: 'grid', gap: 8 };
-
-function loadAuthored() {
-  try {
-    const serialized = window.localStorage.getItem(SPECIMEN_STORAGE_KEY);
-    if (serialized === null) return { authored: {}, error: '' };
-    const parsed = safeParseAuthored(serialized);
-    if (parsed.error) return { authored: {}, error: parsed.error };
-    return { authored: parsed.value, error: '' };
-  } catch {
-    return { authored: {}, error: 'Local storage is unavailable in this browser, so property records cannot be loaded.' };
-  }
-}
 
 function PropertyChips({ card }) {
   const readouts = propertyReadouts(card);
@@ -141,13 +132,32 @@ function Drill({ deck, cards, session, onAttempt, onRestart, onEdit }) {
   );
 }
 
-export default function SpecimenPractice() {
-  const [initial] = useState(loadAuthored);
-  const [authored, setAuthored] = useState(initial.authored);
-  const [storageError, setStorageError] = useState(initial.error);
+export default function SpecimenPractice({ currentUser }) {
+  const [authored, setAuthored] = useState({});
   const [includeState, setIncludeState] = useState(false);
   const [cls, setCls] = useState('');
   const [onlyRecorded, setOnlyRecorded] = useState(true);
+
+  const {
+    error: storageError,
+    status,
+    busy,
+    conflict,
+    canRetry,
+    retry,
+    persist,
+    resolveConflict
+  } = usePracticeSync({
+    storageKey: SPECIMEN_STORAGE_KEY,
+    eventId: 'rocksandminerals',
+    moduleId: 'specimen-cards',
+    season: ACTIVE_SEASON,
+    currentUser,
+    setEntries: setAuthored,
+    parsePayload: safeParseAuthored,
+    localUnavailableMessage: 'Local storage is unavailable in this browser, so property records cannot be loaded.',
+    emptyPayload: {}
+  });
 
   const cards = useMemo(() => buildCards(authored), [authored]);
   const stats = useMemo(() => deckStats(cards, { includeState, cls, onlyRecorded }), [cards, includeState, cls, onlyRecorded]);
@@ -169,15 +179,27 @@ export default function SpecimenPractice() {
   const attempt = (card, correct) => setSession((s) => recordAttempt(s, card, correct));
   const restart = () => { setSession(createSession()); setFocusCards(null); setRound((c) => c + 1); setMessage({ text: '', error: false }); };
   const practiceMissed = () => { if (!missed.length) return; const ids = new Set(missed.map((c) => c.id)); setFocusCards(deck.filter((c) => ids.has(c.id))); setRound((c) => c + 1); setMessage({ text: `Drilling ${missed.length} missed mineral${missed.length === 1 ? '' : 's'}.`, error: false }); };
-  const persist = (next) => { setAuthored(next); try { window.localStorage.setItem(SPECIMEN_STORAGE_KEY, JSON.stringify(next)); setStorageError(''); return true; } catch { setStorageError('Local storage is unavailable, so this change is kept for this session only.'); return false; } };
-  const saveProperties = (properties) => { if (!editingCard) return; const saved = persist({ ...authored, [editingCard.id]: properties }); setMessage({ text: saved ? `Properties saved for ${editingCard.name}.` : `Properties for ${editingCard.name} updated for this session; local storage is unavailable.`, error: !saved }); setEditingId(''); };
+  const saveProperties = (properties) => { if (!editingCard) return; const saved = persist({ ...authored, [editingCard.id]: properties }, { quiet: true }); setMessage({ text: saved ? `Properties saved for ${editingCard.name}.` : `Properties for ${editingCard.name} updated for this session; local storage is unavailable.`, error: !saved }); setEditingId(''); };
   const startEditing = (id) => { if (!cards.some((c) => c.id === id)) return; setEditingId(id); setMessage({ text: '', error: false }); };
 
   return (
     <div style={{ display: 'grid', gap: 14, maxWidth: 960 }}>
       <ToolHeader eyebrow={`Rocks & Minerals C · ${SEASON.year}`} purpose={`Drill the ${SEASON.year} official mineral list from properties YOU recorded. Draw order is random, name stays hidden until you answer, nothing is pre-filled.`} steps={['Set up your deck below.', 'Drill — answer or reveal, the scoreboard tracks it.', 'Missed minerals? One click to drill just those.']} manualReference={CITATION} />
 
+      <SyncConflictCard
+        conflict={conflict}
+        busy={busy}
+        onResolve={resolveConflict}
+        title="Choose which mineral records to keep"
+      />
+
       {storageError && <StatusMessage tone="error">{storageError}</StatusMessage>}
+      {status.tone === 'error' && status.message && <StatusMessage tone="error">{status.message}</StatusMessage>}
+      {canRetry && !busy && (
+        <div>
+          <Button onClick={retry} disabled={busy}>Retry account sync</Button>
+        </div>
+      )}
 
       {/* ── 1. DECK SETUP (always visible, compact) ── */}
       <Card style={{ display: 'grid', gap: 10 }}>

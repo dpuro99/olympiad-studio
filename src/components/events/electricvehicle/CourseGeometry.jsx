@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Button,
   Card,
   Collapsible,
   Eyebrow,
@@ -17,6 +18,8 @@ import { LineChart } from '../../general/ui/charts';
 import { clamp } from '../../general/ui/chartUtils';
 import { storageKey } from '../../../seasons/storageKeys.js';
 import { ACTIVE_SEASON } from '../../../seasons/manifest.js';
+import { usePracticeSync } from '../../../data/usePracticeSync.js';
+import SyncConflictCard from '../../general/ui/SyncConflictCard.jsx';
 import {
   LEVELS,
   MAX_VEHICLE_LENGTH_CM,
@@ -54,15 +57,15 @@ function isValidScenario(value) {
   return numericOk && levelOk;
 }
 
-function loadScenario() {
+const CORRUPT_MESSAGE = 'A saved scenario could not be read, so a fresh one is shown.';
+
+function parseScenario(raw) {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return { scenario: DEFAULT_SCENARIO, corrupted: false };
     const parsed = JSON.parse(raw);
-    if (!isValidScenario(parsed)) return { scenario: DEFAULT_SCENARIO, corrupted: true };
-    return { scenario: { ...DEFAULT_SCENARIO, ...parsed }, corrupted: false };
+    if (!isValidScenario(parsed)) return { value: null, error: CORRUPT_MESSAGE };
+    return { value: { ...DEFAULT_SCENARIO, ...parsed } };
   } catch {
-    return { scenario: DEFAULT_SCENARIO, corrupted: true };
+    return { value: null, error: CORRUPT_MESSAGE };
   }
 }
 
@@ -168,21 +171,49 @@ function ScoreRow({ label, value, note }) {
   );
 }
 
-export default function CourseGeometry() {
-  const [initial] = useState(loadScenario);
-  const [scenario, setScenario] = useState(initial.scenario);
-  const [storageError, setStorageError] = useState(initial.corrupted ? 'A saved scenario could not be read, so a fresh one is shown.' : '');
+export default function CourseGeometry({ currentUser }) {
+  const [scenario, setScenarioState] = useState(DEFAULT_SCENARIO);
+  const dirtyRef = useRef(false);
+
+  const applyScenario = useCallback((value) => {
+    setScenarioState({ ...DEFAULT_SCENARIO, ...value });
+  }, []);
+
+  const {
+    error: syncError,
+    status,
+    loaded,
+    busy,
+    conflict,
+    canRetry,
+    retry,
+    persist,
+    resolveConflict
+  } = usePracticeSync({
+    storageKey: STORAGE_KEY,
+    eventId: 'electricvehicle',
+    moduleId: 'course-geometry',
+    season: ACTIVE_SEASON,
+    currentUser,
+    setEntries: applyScenario,
+    parsePayload: parseScenario,
+    emptyPayload: () => ({ ...DEFAULT_SCENARIO })
+  });
+
+  // A user-driven change marks the scenario dirty; mounting must never
+  // rewrite the saved record (or a signed-in account copy) on its own.
+  const setScenario = useCallback((updater) => {
+    dirtyRef.current = true;
+    setScenarioState((current) => ({
+      ...current,
+      ...(typeof updater === 'function' ? updater(current) : updater)
+    }));
+  }, []);
 
   useEffect(() => {
-    const handle = window.setTimeout(() => {
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(scenario));
-      } catch {
-        setStorageError('This scenario could not be saved to this browser.');
-      }
-    }, 0);
-    return () => window.clearTimeout(handle);
-  }, [scenario]);
+    if (!loaded || !dirtyRef.current) return;
+    persist(scenario, { quiet: true, debounceMs: 800 });
+  }, [scenario, loaded, persist]);
 
   const setNumber = (key) => (event) => {
     const value = Number(event.target.value);
@@ -200,6 +231,8 @@ export default function CourseGeometry() {
   const sweep = scoreSweep({ ...scenario, centreRunTimeSec: scenario.targetTimeSec, windowSec: 2, steps: 20 });
   const sweepPoints = sweep.map((point) => ({ x: point.runTimeSec, y: point.totalScore }));
   const result = summary.runScore;
+  const displayedMessage = [status.message, syncError].filter(Boolean).join(' ');
+  const displayedIsError = status.tone === 'error' || Boolean(syncError);
 
   return (
     <div style={{ display: 'grid', gap: 16, maxWidth: 780 }}>
@@ -225,7 +258,21 @@ export default function CourseGeometry() {
         <Stepper steps={WORKFLOW} currentStep={summary.runScore ? 2 : 1} />
       </Card>
 
-      {storageError && <StatusMessage tone="error">{storageError}</StatusMessage>}
+      <SyncConflictCard
+        conflict={conflict}
+        busy={busy}
+        onResolve={resolveConflict}
+        title="Choose which course scenario to keep"
+      />
+
+      {displayedMessage && (
+        <StatusMessage tone={displayedIsError ? 'error' : 'status'}>{displayedMessage}</StatusMessage>
+      )}
+      {canRetry && !busy && (
+        <div>
+          <Button onClick={retry}>Retry account sync</Button>
+        </div>
+      )}
 
       <Card style={{ display: 'grid', gap: 12 }}>
         <SectionHeading>Course</SectionHeading>

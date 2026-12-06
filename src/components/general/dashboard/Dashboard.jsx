@@ -15,7 +15,7 @@ import { allToolsHref } from '../../../routing/siteRoutes.js';
  * read-only study-progress rollup sits in the right rail. Tool cards and page
  * links are real anchors to generated pages.
  */
-export default function Dashboard({ profile, profileError, sources, onStar }) {
+export default function Dashboard({ profile, profileError, sources, onStar, currentUser = null }) {
   const allIds = Object.keys(EVENT_REGISTRY);
   const starred = scopedEventIds(profile, allIds);
   const scopedSources = scopeSources(sources, starred);
@@ -77,7 +77,7 @@ export default function Dashboard({ profile, profileError, sources, onStar }) {
       </div>
 
       <aside className="dashboard-rail">
-        <DashboardTracker sources={scopedSources} />
+        <DashboardTracker sources={scopedSources} currentUser={currentUser} />
       </aside>
     </div>
   );

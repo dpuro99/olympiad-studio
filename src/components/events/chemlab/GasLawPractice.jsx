@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import {
   GAS_LAW_DEFINITIONS,
   GAS_VARIABLE_LABELS,
@@ -16,10 +16,12 @@ import {
   Button, Card, Collapsible, NumberField, ResultPanel, SectionHeading,
   SelectField, StatusMessage, Stepper, TextAreaField, TextField, ToolHeader
 } from '../../general/ui/primitives';
-import { LEGACY_STORAGE_KEYS, readStorageWithLegacy } from '../../../seasons/storageKeys.js';
+import { LEGACY_STORAGE_KEYS } from '../../../seasons/storageKeys.js';
 import { ACTIVE_SEASON } from '../../../seasons/manifest.js';
+import { usePracticeSync } from '../../../data/usePracticeSync.js';
+import SyncConflictCard from '../../general/ui/SyncConflictCard.jsx';
 
-const STORAGE_WARNING = 'Save explicitly to this browser profile; changes are not auto-saved or uploaded and may be visible to others sharing this profile. CSV export downloads only entered data and calculated results.';
+const STORAGE_WARNING = 'Changes are not auto-saved. Save explicitly to this browser; signing in also backs the same notebook up to your account. This browser profile is shared with anyone else using it. CSV export downloads only entered data, calculations, and notes.';
 const WORKFLOW = [
   { label: 'Choose a law' },
   { label: 'Enter values' },
@@ -82,35 +84,37 @@ function GasPistonDiagram({ law, state, unit }) {
   );
 }
 
-export default function GasLawPractice() {
+export default function GasLawPractice({ currentUser }) {
   const [notebook, setNotebook] = useState(createEmptyGasNotebook);
-  const [loaded, setLoaded] = useState(false);
-  const [message, setMessage] = useState('');
-  const [messageIsError, setMessageIsError] = useState(false);
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      try {
-        const stored = readStorageWithLegacy(GAS_NOTEBOOK_STORAGE_KEY, LEGACY_STORAGE_KEYS.chemlabGases);
-        if (stored) {
-          const parsed = parseGasNotebook(stored);
-          if (parsed.error) {
-            setMessage(parsed.error);
-            setMessageIsError(true);
-          } else {
-            setNotebook(parsed.value);
-            setMessage('Your saved gas-law notebook was loaded from this browser.');
-          }
-        }
-      } catch {
-        setMessage('Local storage is unavailable; you can still export this notebook as CSV.');
-        setMessageIsError(true);
-      } finally {
-        setLoaded(true);
-      }
-    }, 0);
-    return () => window.clearTimeout(timer);
-  }, []);
+  const {
+    error: syncError,
+    setError: setSyncError,
+    status,
+    loaded,
+    busy,
+    conflict,
+    canRetry,
+    retry,
+    clearStatus,
+    announce,
+    persist,
+    clearLocal,
+    resolveConflict
+  } = usePracticeSync({
+    storageKey: GAS_NOTEBOOK_STORAGE_KEY,
+    legacyKey: LEGACY_STORAGE_KEYS.chemlabGases,
+    eventId: 'chemlab',
+    moduleId: 'gases',
+    season: ACTIVE_SEASON,
+    currentUser,
+    setEntries: setNotebook,
+    parsePayload: parseGasNotebook,
+    localSavedMessage: 'Gas-law notebook saved in this browser.',
+    localClearedMessage: 'Gas-law notebook cleared.',
+    localLoadedMessage: 'Your saved gas-law notebook was loaded from this browser.',
+    localUnavailableMessage: 'Local storage is unavailable; you can still export this notebook as CSV.',
+    emptyPayload: createEmptyGasNotebook
+  });
 
   const definition = GAS_LAW_DEFINITIONS[notebook.gasLaw];
   const variables = Object.keys(definition.units);
@@ -118,7 +122,7 @@ export default function GasLawPractice() {
 
   const updateNotebook = (field, value) => {
     setNotebook((current) => ({ ...current, [field]: value }));
-    setMessage('');
+    clearStatus();
   };
 
   const handleLawChange = (event) => {
@@ -129,22 +133,22 @@ export default function GasLawPractice() {
       target: Object.keys(GAS_LAW_DEFINITIONS[nextLaw].units)[0],
       values: {}
     }));
-    setMessage('');
+    clearStatus();
   };
 
   const handleValueChange = (variable, value) => {
     setNotebook((current) => ({ ...current, values: { ...current.values, [variable]: value } }));
-    setMessage('');
+    clearStatus();
   };
 
   const updateDalton = (field, value) => {
     setNotebook((current) => ({ ...current, dalton: { ...current.dalton, [field]: value } }));
-    setMessage('');
+    clearStatus();
   };
 
   const updateGraham = (field, value) => {
     setNotebook((current) => ({ ...current, graham: { ...current.graham, [field]: value } }));
-    setMessage('');
+    clearStatus();
   };
 
   // Live derivations: solve as the student types, with a neutral hint while the
@@ -175,21 +179,13 @@ export default function GasLawPractice() {
   const grahamError = grahamComputation && grahamComputation.error ? grahamComputation.error : null;
 
   const saveNotebook = () => {
-    try {
-      window.localStorage.setItem(GAS_NOTEBOOK_STORAGE_KEY, JSON.stringify(notebook));
-      setMessage('Gas-law notebook saved in this browser.');
-      setMessageIsError(false);
-    } catch {
-      setMessage('Could not save locally. Export the notebook as CSV instead.');
-      setMessageIsError(true);
-    }
+    persist(notebook);
   };
 
   const exportCsv = () => {
     const resultCsv = buildGasNotebookCsv(notebook);
     if (resultCsv.error) {
-      setMessage(resultCsv.error);
-      setMessageIsError(true);
+      setSyncError(resultCsv.error);
       return;
     }
     const blob = new Blob([resultCsv.csv], { type: 'text/csv;charset=utf-8' });
@@ -199,28 +195,20 @@ export default function GasLawPractice() {
     link.download = 'chemistry-lab-gas-law-notebook.csv';
     link.click();
     URL.revokeObjectURL(url);
-    setMessage('CSV exported. It contains only entered values, calculations, and notes.');
-    setMessageIsError(false);
+    announce('CSV exported. It contains only entered values, calculations, and notes.');
   };
 
   const clearNotebook = () => {
     if (!window.confirm('Clear the gas-law notebook and its locally saved copy?')) return;
-    try {
-      window.localStorage.removeItem(GAS_NOTEBOOK_STORAGE_KEY);
-      window.localStorage.removeItem(LEGACY_STORAGE_KEYS.chemlabGases);
-      setNotebook(createEmptyGasNotebook());
-      setMessage('Gas-law notebook cleared.');
-      setMessageIsError(false);
-    } catch {
-      setMessage('Could not clear the saved gas-law notebook.');
-      setMessageIsError(true);
-    }
+    clearLocal();
   };
 
   const hasKnownValues = knownVariables.some((variable) => String(notebook.values[variable] ?? '').trim() !== '');
   const currentStep = gasResult ? 2 : (hasKnownValues ? 1 : 0);
   const daltonStarted = String(notebook.dalton.totalPressure).trim() !== '' || String(notebook.dalton.knownPressures).trim() !== '';
   const grahamStarted = String(notebook.graham.molarMass1).trim() !== '' || String(notebook.graham.molarMass2).trim() !== '';
+  const displayedMessage = [status.message, syncError].filter(Boolean).join(' ');
+  const displayedIsError = status.tone === 'error' || Boolean(syncError);
 
   return (
     <div style={{ display: 'grid', gap: 16, maxWidth: 760 }}>
@@ -237,6 +225,13 @@ export default function GasLawPractice() {
       >
         <p style={{ margin: 0, color: 'var(--color-text-secondary)', fontSize: 11, lineHeight: 1.5 }}>{STORAGE_WARNING}</p>
       </ToolHeader>
+
+      <SyncConflictCard
+        conflict={conflict}
+        busy={busy}
+        onResolve={resolveConflict}
+        title="Choose which gas-law notebook to keep"
+      />
 
       <Card style={{ display: 'grid', gap: 4 }}>
         <Stepper steps={WORKFLOW} currentStep={currentStep} />
@@ -347,11 +342,16 @@ export default function GasLawPractice() {
 
       <Card style={{ display: 'grid', gap: 10 }}>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-          <Button variant="primary" disabled={!loaded} onClick={saveNotebook}>{loaded ? 'Save in this browser' : 'Loading saved notebook…'}</Button>
+          <Button variant="primary" disabled={!loaded || busy} onClick={saveNotebook}>{busy ? 'Saving…' : loaded ? 'Save in this browser' : 'Loading saved notebook…'}</Button>
           <Button onClick={exportCsv}>Export CSV</Button>
-          <Button variant="danger" onClick={clearNotebook}>Clear notebook</Button>
+          <Button variant="danger" onClick={clearNotebook} disabled={busy}>Clear notebook</Button>
         </div>
-        {message && <StatusMessage tone={messageIsError ? 'error' : 'status'}>{message}</StatusMessage>}
+        {canRetry && (
+          <div>
+            <Button onClick={retry} disabled={busy}>Retry account sync</Button>
+          </div>
+        )}
+        {displayedMessage && <StatusMessage tone={displayedIsError ? 'error' : 'status'}>{displayedMessage}</StatusMessage>}
       </Card>
     </div>
   );

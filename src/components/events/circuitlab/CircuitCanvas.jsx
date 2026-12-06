@@ -1,8 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { compileSchematic, evaluateSchematic, schematicTruthTable, layoutSchematic, GATE_ARITY, GATE_IDS } from './booleanLogic';
 import TruthTable from './TruthTable';
 import { Button, Card, Collapsible, HelpText, SectionHeading, StatusMessage } from '../../general/ui/primitives';
 import { storageKey } from '../../../seasons/storageKeys.js';
+import { ACTIVE_SEASON } from '../../../seasons/manifest.js';
+import { usePracticeSync } from '../../../data/usePracticeSync.js';
+import SyncConflictCard from '../../general/ui/SyncConflictCard.jsx';
 
 const NODE_W = 132;
 const HEADER = 30;
@@ -53,22 +56,21 @@ function isValidState(state) {
   );
 }
 
-function loadSavedCircuit() {
+const CORRUPT_MESSAGE = 'Saved circuit could not be read from this browser; starting from a fresh circuit.';
+
+function parseCircuit(raw) {
   try {
-    const stored = window.localStorage.getItem(STORAGE_KEY);
-    if (!stored) return { state: null, error: false };
-    const parsed = JSON.parse(stored);
-    if (!isValidState(parsed)) return { state: null, error: true };
+    const parsed = JSON.parse(raw);
+    if (!isValidState(parsed)) return { value: null, error: CORRUPT_MESSAGE };
     return {
-      state: {
+      value: {
         nodes: parsed.nodes,
         wires: parsed.wires,
         assignment: parsed.assignment && typeof parsed.assignment === 'object' ? parsed.assignment : {}
-      },
-      error: false
+      }
     };
   } catch {
-    return { state: null, error: true };
+    return { value: null, error: CORRUPT_MESSAGE };
   }
 }
 
@@ -77,30 +79,65 @@ const wirePath = (from, to) => {
   return `M ${from.x} ${from.y} C ${from.x + bend} ${from.y}, ${to.x - bend} ${to.y}, ${to.x} ${to.y}`;
 };
 
-export default function CircuitCanvas() {
-  const [boot] = useState(() => {
-    const result = loadSavedCircuit();
-    if (result.state) return { ...result.state, error: false };
-    return { ...initialCircuit(), assignment: { A: 0, B: 0 }, error: result.error };
-  });
-  const [nodes, setNodes] = useState(boot.nodes);
-  const [wires, setWires] = useState(boot.wires);
-  const [assignment, setAssignment] = useState(boot.assignment);
-  const [storageError, setStorageError] = useState(boot.error);
+export default function CircuitCanvas({ currentUser }) {
+  const [circuit, setCircuitState] = useState(() => ({ ...initialCircuit(), assignment: { A: 0, B: 0 } }));
+  const dirtyRef = useRef(false);
+  const { nodes, wires, assignment } = circuit;
   const [selectedOutput, setSelectedOutput] = useState(null);
   const [draft, setDraft] = useState(null);
   const canvasRef = useRef(null);
   const dragRef = useRef(null);
 
+  const applyCircuit = useCallback((value) => {
+    setCircuitState({
+      nodes: value.nodes,
+      wires: value.wires,
+      assignment: value.assignment && typeof value.assignment === 'object' ? value.assignment : {}
+    });
+  }, []);
+
+  const {
+    error: syncError,
+    status,
+    loaded,
+    busy,
+    conflict,
+    canRetry,
+    retry,
+    persist,
+    resolveConflict
+  } = usePracticeSync({
+    storageKey: STORAGE_KEY,
+    eventId: 'circuitlab',
+    moduleId: 'logic-canvas',
+    season: ACTIVE_SEASON,
+    currentUser,
+    setEntries: applyCircuit,
+    parsePayload: parseCircuit,
+    emptyPayload: () => ({ ...initialCircuit(), assignment: { A: 0, B: 0 } })
+  });
+
+  // A mutation marks the canvas dirty so the auto-save effect never rewrites
+  // the loaded record just because the tool mounted.
+  const setNodes = useCallback((updater) => {
+    dirtyRef.current = true;
+    setCircuitState((current) => ({ ...current, nodes: typeof updater === 'function' ? updater(current.nodes) : updater }));
+  }, []);
+  const setWires = useCallback((updater) => {
+    dirtyRef.current = true;
+    setCircuitState((current) => ({ ...current, wires: typeof updater === 'function' ? updater(current.wires) : updater }));
+  }, []);
+  const setAssignment = useCallback((updater) => {
+    dirtyRef.current = true;
+    setCircuitState((current) => ({ ...current, assignment: typeof updater === 'function' ? updater(current.assignment) : updater }));
+  }, []);
+
   useEffect(() => {
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ nodes, wires, assignment }));
-    } catch {
-      const timer = window.setTimeout(() => setStorageError(true), 0);
-      return () => window.clearTimeout(timer);
-    }
-    return undefined;
-  }, [nodes, wires, assignment]);
+    if (!loaded || !dirtyRef.current) return;
+    // localStorage is written synchronously by the hook; only the account
+    // backup is debounced so a drag does not fire a request per frame.
+    persist({ nodes, wires, assignment }, { quiet: true, debounceMs: 800 });
+  }, [nodes, wires, assignment, loaded, persist]);
 
   const compiled = useMemo(() => compileSchematic({ nodes, wires }), [nodes, wires]);
   const values = useMemo(
@@ -218,6 +255,8 @@ export default function CircuitCanvas() {
   };
 
   const showError = compiled.error && !/OUTPUT node/.test(compiled.error);
+  const displayedMessage = [status.message, syncError].filter(Boolean).join(' ');
+  const displayedIsError = status.tone === 'error' || Boolean(syncError);
 
   return (
     <Card style={{ display: 'grid', gap: 14 }}>
@@ -233,8 +272,20 @@ export default function CircuitCanvas() {
         </HelpText>
       </Collapsible>
 
-      {storageError && (
-        <StatusMessage tone="error">Saved circuit could not be read from this browser; starting from a fresh circuit.</StatusMessage>
+      <SyncConflictCard
+        conflict={conflict}
+        busy={busy}
+        onResolve={resolveConflict}
+        title="Choose which circuit canvas to keep"
+      />
+
+      {displayedMessage && (
+        <StatusMessage tone={displayedIsError ? 'error' : 'status'}>{displayedMessage}</StatusMessage>
+      )}
+      {canRetry && !busy && (
+        <div>
+          <Button onClick={retry} style={{ padding: '6px 10px' }}>Retry account sync</Button>
+        </div>
       )}
 
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
@@ -248,7 +299,7 @@ export default function CircuitCanvas() {
         ))}
         <Button onClick={() => addNode('OUT')} disabled={nodes.some((node) => node.type === 'OUT')} style={{ padding: '6px 10px' }}>+ Output</Button>
         <Button onClick={tidyUp} disabled={Boolean(compiled.error)} style={{ padding: '6px 10px' }}>Tidy up</Button>
-        <Button variant="danger" onClick={clearCanvas} style={{ padding: '6px 10px' }}>Clear</Button>
+        <Button variant="danger" onClick={clearCanvas} disabled={busy} style={{ padding: '6px 10px' }}>Clear</Button>
       </div>
 
       <div

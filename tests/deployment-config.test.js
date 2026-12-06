@@ -12,6 +12,14 @@ test('deploy publishes the .nojekyll file so GitHub Pages serves _astro assets',
   assert.match(scripts.deploy, /gh-pages -d dist --dotfiles/);
 });
 
+test('VITE_ env vars reach the client bundle so deployed auth is not silently inert', () => {
+  // Astro exposes only PUBLIC_ to the browser unless vite.envPrefix names the
+  // prefixes we actually read (src/supabaseClient.js, src/analytics.js).
+  const config = read('astro.config.mjs');
+  assert.match(config, /envPrefix:\s*\[[^\]]*'VITE_'/);
+  assert.match(read('src/supabaseClient.js'), /env\.VITE_SUPABASE_URL/);
+});
+
 test('base-aware asset URLs come from the single route manifest', () => {
   const layout = read('src/layouts/BaseLayout.astro');
   assert.match(layout, /import \{ BASE_PATH \} from '\.\.\/routing\/siteRoutes\.js'/);

@@ -13,6 +13,11 @@ export default defineConfig({
   devToolbar: { enabled: false },
   integrations: [react()],
   vite: {
+    // Astro defaults client env to PUBLIC_ only, but this app reads
+    // VITE_SUPABASE_*/VITE_GA4_* from src/ at runtime. Without this the
+    // deployed bundle ships `isSupabaseConfigured === false` and sign-in is
+    // silently inert while local dev still works.
+    envPrefix: ['PUBLIC_', 'VITE_'],
     build: {
       // React + Supabase + framer-motion share one hydration chunk; the
       // per-tool chunks remain lazy and small. Raise the framework advisory

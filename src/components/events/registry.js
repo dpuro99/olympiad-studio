@@ -228,6 +228,7 @@ export const EVENT_REGISTRY = {
       id: 'gas-laws',
       stage: 'practice',
       gain: 'Solve gas-law unknowns with work shown',
+      signal: 'gases',
       ti: 'ti-flask',
       label: 'Gas-Law Practice',
       cat: 'Event',
@@ -239,7 +240,8 @@ export const EVENT_REGISTRY = {
       eventName: 'Chemistry Lab',
       manualReference: 'Division C Rules Manual, §3.e, p. C14',
       eventUrl: 'https://www.soinc.org/chemistry-lab-c-0',
-      rulesUrl: ACTIVE_SEASON.rulesUrl
+      rulesUrl: ACTIVE_SEASON.rulesUrl,
+      practiceModule: 'gases'
     }, {
       id: 'kinetics',
       stage: 'practice',
@@ -335,7 +337,8 @@ export const EVENT_REGISTRY = {
       eventName: 'Circuit Lab',
       manualReference: 'Division C Rules Manual, pp. C16–C17',
       eventUrl: 'https://www.soinc.org/circuit-lab-c',
-      rulesUrl: ACTIVE_SEASON.rulesUrl
+      rulesUrl: ACTIVE_SEASON.rulesUrl,
+      practiceModule: 'logic-canvas'
     }, {
       id: 'led-calculator',
       stage: 'practice',
@@ -581,7 +584,8 @@ export const EVENT_REGISTRY = {
         desc: `Drag the bottle line and explore set-time pacing, sensitivity, and the live ${ACTIVE_SEASON.year} run-score tradeoffs.`,
         eventName: 'Electric Vehicle',
         manualReference: 'Division C Rules Manual, pp. C26–C31',
-        eventUrl: 'https://www.soinc.org/electric-vehicle-c', rulesUrl: ACTIVE_SEASON.rulesUrl
+        eventUrl: 'https://www.soinc.org/electric-vehicle-c', rulesUrl: ACTIVE_SEASON.rulesUrl,
+        practiceModule: 'course-geometry'
       },
       {
         id: 'log', ti: 'ti-file-analytics', label: 'Practice Run Logger', cat: 'Testing',
@@ -632,7 +636,8 @@ export const EVENT_REGISTRY = {
       eventName: 'Rocks and Minerals',
       manualReference: 'Division C Rules Manual, pp. C55–C56 (official mineral list)',
       eventUrl: 'https://www.soinc.org/rocks-and-minerals-c',
-      rulesUrl: ACTIVE_SEASON.rulesUrl
+      rulesUrl: ACTIVE_SEASON.rulesUrl,
+      practiceModule: 'specimen-cards'
     }, {
       id: 'specimen-practice',
       stage: 'practice',
@@ -648,7 +653,8 @@ export const EVENT_REGISTRY = {
       eventName: 'Rocks and Minerals',
       manualReference: 'Division C Rules Manual, pp. C55–C56 (official mineral list)',
       eventUrl: 'https://www.soinc.org/rocks-and-minerals-c',
-      rulesUrl: ACTIVE_SEASON.rulesUrl
+      rulesUrl: ACTIVE_SEASON.rulesUrl,
+      practiceModule: 'specimen-cards'
     }, {
       id: 'rocksandminerals-reference-compiler',
       stage: 'prepare',

@@ -411,7 +411,7 @@ export default function App({ route: rawRoute }) {
     RenderComponent = <AllTools profile={profile} onStar={handleStar} />;
   } else {
     RenderComponent = (
-      <Dashboard profile={profile} profileError={profileState.error} sources={OBJECTIVE_TRACKER_SOURCES} onStar={handleStar} />
+      <Dashboard profile={profile} profileError={profileState.error} sources={OBJECTIVE_TRACKER_SOURCES} onStar={handleStar} currentUser={currentUser} />
     );
   }
 

@@ -143,6 +143,102 @@ test('both migrated logs keep guest anchors and the shared signed-in states', ()
 	assert.match(boomSource, /No builds saved in this browser yet\./);
 });
 
+test('gas-law notebook uses the shared sync boundary with its own account row', () => {
+	const gasSource = readSource('../src/components/events/chemlab/GasLawPractice.jsx');
+	const registrySource = readSource('../src/components/events/registry.js');
+	for (const expectation of [
+		/usePracticeSync\(\{/,
+		/storageKey: GAS_NOTEBOOK_STORAGE_KEY/,
+		/legacyKey: LEGACY_STORAGE_KEYS\.chemlabGases/,
+		/eventId: 'chemlab'/,
+		/moduleId: 'gases'/,
+		/parsePayload: parseGasNotebook/,
+		/currentUser,/,
+		/localSavedMessage: 'Gas-law notebook saved in this browser\.'/,
+		/localClearedMessage: 'Gas-law notebook cleared\.'/,
+		/Choose which gas-law notebook to keep/,
+		/Retry account sync/,
+		/disabled=\{busy\}/
+	]) {
+		assert.match(gasSource, expectation, `gas-law notebook must keep ${expectation}`);
+	}
+	assert.doesNotMatch(gasSource, /window\.localStorage|practiceStore|supabase\.from/);
+	assert.doesNotMatch(gasSource, /setMessage|messageIsError/);
+	assert.match(registrySource, /practiceModule: 'gases'/);
+});
+
+test('circuit canvas auto-persists through the shared boundary without announcing every edit', () => {
+	const canvasSource = readSource('../src/components/events/circuitlab/CircuitCanvas.jsx');
+	const registrySource = readSource('../src/components/events/registry.js');
+	for (const expectation of [
+		/usePracticeSync\(\{/,
+		/storageKey: STORAGE_KEY/,
+		/eventId: 'circuitlab'/,
+		/moduleId: 'logic-canvas'/,
+		/currentUser,/,
+		/parsePayload: parseCircuit/,
+		/persist\(\{ nodes, wires, assignment \}, \{ quiet: true, debounceMs: \d+ \}\)/,
+		/dirtyRef\.current/,
+		/Choose which circuit canvas to keep/,
+		/Retry account sync/,
+		/Saved circuit could not be read from this browser; starting from a fresh circuit\./
+	]) {
+		assert.match(canvasSource, expectation, `circuit canvas must keep ${expectation}`);
+	}
+	assert.doesNotMatch(canvasSource, /window\.localStorage|practiceStore|supabase\.from/);
+	assert.match(registrySource, /practiceModule: 'logic-canvas'/);
+});
+
+test('course geometry auto-persists its scenario through the shared boundary', () => {
+	const courseSource = readSource('../src/components/events/electricvehicle/CourseGeometry.jsx');
+	const registrySource = readSource('../src/components/events/registry.js');
+	for (const expectation of [
+		/usePracticeSync\(\{/,
+		/storageKey: STORAGE_KEY/,
+		/eventId: 'electricvehicle'/,
+		/moduleId: 'course-geometry'/,
+		/currentUser,/,
+		/parsePayload: parseScenario/,
+		/persist\(scenario, \{ quiet: true, debounceMs: \d+ \}\)/,
+		/dirtyRef\.current/,
+		/Choose which course scenario to keep/,
+		/Retry account sync/,
+		/A saved scenario could not be read, so a fresh one is shown\./
+	]) {
+		assert.match(courseSource, expectation, `course geometry must keep ${expectation}`);
+	}
+	assert.doesNotMatch(courseSource, /window\.localStorage|practiceStore|supabase\.from/);
+	assert.match(registrySource, /practiceModule: 'course-geometry'/);
+});
+
+test('both R&M tools share one specimen-cards account row', () => {
+	const idKeySource = readSource('../src/components/events/rocksandminerals/MineralIdKey.jsx');
+	const drillSource = readSource('../src/components/events/rocksandminerals/SpecimenPractice.jsx');
+	const registrySource = readSource('../src/components/events/registry.js');
+	for (const [name, source] of [['Mineral ID Key', idKeySource], ['Specimen Practice', drillSource]]) {
+		for (const expectation of [
+			/usePracticeSync\(\{/,
+			/storageKey: SPECIMEN_STORAGE_KEY/,
+			/eventId: 'rocksandminerals'/,
+			/moduleId: 'specimen-cards'/,
+			/currentUser,/,
+			/parsePayload: safeParseAuthored/,
+			/quiet: true/,
+			/Choose which mineral records to keep/,
+			/Retry account sync/,
+			/Properties saved for \$\{editingCard\.name\}\./
+		]) {
+			assert.match(source, expectation, `${name} must keep ${expectation}`);
+		}
+		assert.doesNotMatch(source, /window\.localStorage|practiceStore|supabase\.from/, `${name} must only sync through usePracticeSync`);
+	}
+	assert.match(idKeySource, /Imported properties for \$\{result\.applied\.length\}/);
+	assert.match(idKeySource, /Recorded mineral properties cleared\./);
+	assert.match(idKeySource, /clearLocal\(\)/);
+	// One shared row for both tools, exactly as they share one localStorage key.
+	assert.equal(registrySource.match(/practiceModule: 'specimen-cards'/g)?.length, 2);
+});
+
 test('compiler configs name the sync module stored in account rows', () => {
 	const configs = [
 		['anatomy', anatomyReferenceCompilerConfig],

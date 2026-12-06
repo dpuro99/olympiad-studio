@@ -3,6 +3,7 @@ import { buildNotesCsv, safeParseNotes, STORAGE_KEY, SYSTEMS } from './anatomyNo
 import { LEGACY_STORAGE_KEYS } from '../../../seasons/storageKeys.js';
 import { ACTIVE_SEASON } from '../../../seasons/manifest.js';
 import { usePracticeSync } from '../../../data/usePracticeSync.js';
+import SyncConflictCard from '../../general/ui/SyncConflictCard.jsx';
 import {
   Button,
   Card,
@@ -34,10 +35,12 @@ export default function AnatomyPractice({ currentUser }) {
     status,
     loaded,
     busy,
+    conflict,
     clearStatus,
     announce,
     persist,
-    clearLocal
+    clearLocal,
+    resolveConflict
   } = usePracticeSync({
     storageKey: STORAGE_KEY,
     legacyKey: LEGACY_STORAGE_KEYS.anatomyNotebook,
@@ -102,6 +105,13 @@ export default function AnatomyPractice({ currentUser }) {
           `Record observations, questions, or verified facts from the ${ACTIVE_SEASON.year} manual.`,
           'Save in this browser profile. Signing in adds an optional account backup.'
         ]}
+      />
+
+      <SyncConflictCard
+        conflict={conflict}
+        busy={busy}
+        onResolve={resolveConflict}
+        title="Choose which anatomy notes to keep"
       />
 
       <Card style={{ display: 'grid', gap: 0 }}>
