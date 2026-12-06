@@ -47,6 +47,25 @@ export function createPracticeStore(client) {
 		}
 	}
 
+	async function listPracticeRecords(season) {
+		const userId = await currentUserId();
+		if (!userId) return { ok: false, reason: 'unauthenticated' };
+
+		try {
+			const query = table();
+			if (!query) return { ok: false, reason: 'offline' };
+			const { data, error } = await query
+				.select('event_id, kind, season_year, data, client_updated_at, updated_at')
+				.eq('user_id', userId)
+				.eq('season_year', season.year)
+				.order('updated_at', { ascending: false });
+			if (error) return { ok: false, reason: 'db-error' };
+			return { ok: true, data: (data ?? []).map((row) => fromRow(row)) };
+		} catch {
+			return { ok: false, reason: 'offline' };
+		}
+	}
+
 	async function savePracticeRecord(eventId, moduleId, season, data, clientUpdatedAt) {
 		const userId = await currentUserId();
 		if (!userId) return { ok: false, reason: 'unauthenticated' };
@@ -66,7 +85,7 @@ export function createPracticeStore(client) {
 		}
 	}
 
-	return { loadPracticeRecord, savePracticeRecord };
+	return { loadPracticeRecord, savePracticeRecord, listPracticeRecords };
 }
 
 export const practiceStore = createPracticeStore(supabase);

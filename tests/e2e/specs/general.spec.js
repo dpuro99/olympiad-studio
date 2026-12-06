@@ -68,3 +68,11 @@ test('timer counts down, pauses without drifting, resets, and reports completion
   await expect(page.getByText('Custom duration finished.')).toBeVisible({ timeout: 8_000 });
   await expect(clock).toHaveText('00:00');
 });
+
+test('practice history requires sign-in and shows the auth gate for guests', async ({ page }) => {
+  const errors = await openGeneralTool(page, { toolId: 'practice-history' });
+  await expect(page.getByRole('heading', { name: 'Sign in to use Practice History' })).toBeVisible();
+  await expect(page.getByText('Guest mode supports local preparation tools. Sign in with Google to use Practice History.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Sign in with Google' })).toBeVisible();
+  expect(errors).toEqual([]);
+});

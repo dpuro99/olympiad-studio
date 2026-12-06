@@ -16,5 +16,18 @@ export const GENERAL_TOOL_REGISTRY = Object.freeze({
     requiresAuth: false,
     manualReference: ACTIVE_SEASON.manualLabel,
     component: lazy(() => import('./GenericEventTimer.jsx'))
+  }),
+  'practice-history': Object.freeze({
+    id: 'practice-history',
+    ti: 'ti-history',
+    label: 'Practice History',
+    cat: 'Reference',
+    stage: 'reference',
+    gain: 'Cross-device backup timeline for every tool',
+    desc: 'See every practice record you have backed up to your account, with timestamps from each device.',
+    live: true,
+    requiresAuth: true,
+    manualReference: ACTIVE_SEASON.manualLabel,
+    component: lazy(() => import('./PracticeHistory.jsx'))
   })
 });
