@@ -50,11 +50,12 @@ export default function AnatomyPractice({ currentUser }) {
     currentUser,
     setEntries: setSavedNotes,
     parsePayload: safeParseNotes,
+    normalizePayload: (value) => Array.isArray(value) ? value : (value && value.notes ? value.notes : []),
     localSavedMessage: 'Note saved in this browser.',
     localClearedMessage: 'Notes cleared.',
     localLoadedMessage: 'Saved anatomy notes loaded from this browser.',
     localUnavailableMessage: 'Local storage unavailable; you can still export notes as CSV.',
-    emptyPayload: { notes: [] }
+    emptyPayload: []
   });
 
   const systemLabel = (id) => SYSTEMS.find((s) => s.id === id)?.label || id;

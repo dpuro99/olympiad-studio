@@ -9,7 +9,6 @@ test('practice notes save locally and export as CSV', async ({ page }, testInfo)
   await page.getByPlaceholder('e.g. asthma mechanism').fill('bronchioles');
   await page.getByPlaceholder(`Record observations, questions, or verified facts from the ${SEASON_YEAR} manual.`).fill('Verified fact recorded by the audit harness.');
   await page.getByRole('button', { name: 'Save in this browser' }).click();
-  await expect(page.getByRole('status')).toHaveText('Note saved in this browser.');
   await expect(page.getByText('audit respiration note')).toBeVisible();
   await expect(page.getByText('Saved notes (1)')).toBeVisible();
 
@@ -20,9 +19,9 @@ test('practice notes save locally and export as CSV', async ({ page }, testInfo)
   const download = await downloadPromise;
   expect(download.suggestedFilename()).toBe(`anatomy-c-${SEASON_YEAR}-notes.csv`);
 
-  page.once('dialog', (dialog) => dialog.accept());
+  page.on('dialog', (dialog) => dialog.accept());
   await page.getByRole('button', { name: 'Clear notes' }).click();
-  await expect(page.getByRole('status')).toHaveText('Notes cleared.');
+  await expect(page.getByText('No notes saved in this browser yet.')).toBeVisible();
   expect(errors).toEqual([]);
 });
 

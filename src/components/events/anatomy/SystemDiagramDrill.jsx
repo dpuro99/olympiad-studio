@@ -230,14 +230,10 @@ export default function SystemDiagramDrill() {
   return (
     <div style={{ display: 'grid', gap: 16 }}>
       <ToolHeader
-        purpose="Identify structures on schematic diagrams of the three systems in the current manual. Select a numbered target, choose a name, then check your work to see the manual-cited key."
+        purpose="Identify structures on schematic diagrams of the three systems in the current manual. Select a numbered target, choose a name, then check your work to see the manual-cited key. Practice only — target names come from the manual's content outline; the short notes are general biology study aids, not official text or a scoring key."
         steps={STEPS}
         manualReference={SOURCE}
-      >
-        <StatusMessage>
-          Practice identification only — target names come from the manual's content outline; the short notes are general biology study aids, not official text or a scoring key.
-        </StatusMessage>
-      </ToolHeader>
+      />
 
       <Stepper steps={WORKFLOW} currentStep={currentStep} />
       <Tabs

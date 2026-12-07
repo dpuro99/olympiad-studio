@@ -85,7 +85,7 @@ export default function FreshwaterTools() {
     <div style={{ display: 'grid', gap: 16, maxWidth: 760 }}>
       <ToolHeader
         eyebrow={`Dynamic Planet C · ${ACTIVE_SEASON.year} · Manual C24–C25`}
-        purpose="Enter your own measurements: read stream discharge as you type, then total an inflow/outflow set to see the net water-budget change. Every result is driven entirely by the values you measure; the tool contains no preset scenarios or fabricated data."
+        purpose="Enter your own measurements: read stream discharge as you type, then total an inflow/outflow set to see the net water-budget change. Every result is driven entirely by the values you measure; the tool contains no preset scenarios or fabricated data. Practice only — results are for learning and are not an official competition score."
         manualReference={`${ACTIVE_SEASON.year} Division C Rules Manual §3.a.ii, §3.f.ii–iii, and §3.h.ii (pp. C24–C25)`}
         steps={[
           'Pick the measurement you want to work on — one at a time keeps the page focused.',

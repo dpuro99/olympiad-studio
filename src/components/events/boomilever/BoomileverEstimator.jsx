@@ -53,7 +53,7 @@ export default function BoomileverEstimator() {
       <ToolHeader
         eyebrow={`Boomilever C · ${ACTIVE_SEASON.year}`}
         title="Structure efficiency estimator"
-        purpose="Enter a structure's mass and the load it held to see its structural efficiency. The estimate updates as you type."
+        purpose="Enter a structure's mass and the load it held to see its structural efficiency. The estimate updates as you type. Results are practice only — not an official score or compliance check."
         manualReference={`${ACTIVE_SEASON.year} Division C Rules Manual, pp. C7–C12`}
         steps={[
           'Enter the structure mass and the load it supported, in grams, and choose the tier the Event Supervisor assigned.',

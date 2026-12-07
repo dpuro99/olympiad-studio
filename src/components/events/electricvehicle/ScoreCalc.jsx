@@ -93,7 +93,7 @@ export default function ScoreCalc() {
       <ToolHeader
         eyebrow={`Electric Vehicle C · ${ACTIVE_SEASON.year}`}
         title="Electric Vehicle score calculator"
-        purpose="Enter each run's measured distances and times to see the run score, then combine them into the final score. Lower scores win."
+        purpose="Enter each run's measured distances and times to see the run score, then combine them into the final score. Lower scores win. Practice only — this applies the manual's numeric rules but cannot judge measurements, rulings, or violations; confirm those with the Event Supervisor."
         manualReference={`${ACTIVE_SEASON.year} Division C Rules Manual, EV sections 5–8 (pp. C28–C31)`}
         steps={[
           'Measure distances in centimeters and times in seconds and enter them for Run 1 (and Run 2 if the team runs twice).',

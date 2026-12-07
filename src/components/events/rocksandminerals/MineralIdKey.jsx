@@ -140,7 +140,7 @@ export default function MineralIdKey({ currentUser }) {
     <div style={{ display: 'grid', gap: 14, maxWidth: 960 }}>
       <ToolHeader
         eyebrow={`Rocks & Minerals C · ${SEASON.year}`}
-        purpose={`Pick what you see. The list narrows instantly. No properties are pre-filled — you record what you observe.`}
+        purpose={`Pick what you see. The list narrows instantly. No properties are pre-filled — you record what you observe. Practice only — the official list gives names and classes; all properties are student-authored, and the ranking is a study aid, not an official identification ruling.`}
         manualReference={MINERAL_KEY.citation}
       />
 

@@ -184,7 +184,7 @@ export default function SpecimenPractice({ currentUser }) {
 
   return (
     <div style={{ display: 'grid', gap: 14, maxWidth: 960 }}>
-      <ToolHeader eyebrow={`Rocks & Minerals C · ${SEASON.year}`} purpose={`Drill the ${SEASON.year} official mineral list from properties YOU recorded. Draw order is random, name stays hidden until you answer, nothing is pre-filled.`} steps={['Set up your deck below.', 'Drill — answer or reveal, the scoreboard tracks it.', 'Missed minerals? One click to drill just those.']} manualReference={CITATION} />
+      <ToolHeader eyebrow={`Rocks & Minerals C · ${SEASON.year}`} purpose={`Drill the ${SEASON.year} official mineral list from properties YOU recorded. Draw order is random, name stays hidden until you answer, nothing is pre-filled. Practice only — generated multiple-choice and flashcard modes are study aids; the manual does not provide an official question bank or answer key.`} steps={['Set up your deck below.', 'Drill — answer or reveal, the scoreboard tracks it.', 'Missed minerals? One click to drill just those.']} manualReference={CITATION} />
 
       <SyncConflictCard
         conflict={conflict}
