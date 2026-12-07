@@ -76,3 +76,16 @@ test('practice history requires sign-in and shows the auth gate for guests', asy
   await expect(page.getByRole('button', { name: 'Sign in with Google' })).toBeVisible();
   expect(errors).toEqual([]);
 });
+
+test('coach guide opens and shows event workflows', async ({ page }) => {
+  const errors = await openGeneralTool(page, { toolId: 'coach-guide' });
+  await expect(page.getByRole('heading', { name: 'Coach & Team Guide', level: 1 })).toBeVisible();
+  await expect(page.getByText('How a Science Olympiad team can use Olympiad Studio')).toBeVisible();
+  await expect(page.getByText('First meeting — build the workspace')).toBeVisible();
+  await expect(page.getByText('Daily prep — open the tool, enter data, see the result live')).toBeVisible();
+  await expect(page.getByText('Cross-device backup (optional)')).toBeVisible();
+  await expect(page.getByText('Event workflows (suggested order)')).toBeVisible();
+  await expect(page.getByRole('heading', { name: "What this app is (and isn't)" })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Tournament day' })).toBeVisible();
+  expect(errors).toEqual([]);
+});

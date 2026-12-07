@@ -29,5 +29,18 @@ export const GENERAL_TOOL_REGISTRY = Object.freeze({
     requiresAuth: true,
     manualReference: ACTIVE_SEASON.manualLabel,
     component: lazy(() => import('./PracticeHistory.jsx'))
+  }),
+  'coach-guide': Object.freeze({
+    id: 'coach-guide',
+    ti: 'ti-users',
+    label: 'Coach & Team Guide',
+    cat: 'Reference',
+    stage: 'learn',
+    gain: 'How a team uses this studio across a season',
+    desc: 'A one-pager for coaches: workspace setup, daily routines, event workflows, backup, and tournament-day checklist.',
+    live: true,
+    requiresAuth: false,
+    manualReference: ACTIVE_SEASON.manualLabel,
+    component: lazy(() => import('./CoachGuide.jsx'))
   })
 });

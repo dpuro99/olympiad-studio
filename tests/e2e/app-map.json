@@ -90,6 +90,7 @@
   ],
   "generalTools": [
     { "id": "generic-timer", "label": "Generic Event Timer", "expectText": "Choose a timed window" },
-    { "id": "practice-history", "label": "Practice History", "expectText": "Your saved practice records" }
+    { "id": "practice-history", "label": "Practice History", "expectText": "Your saved practice records" },
+    { "id": "coach-guide", "label": "Coach & Team Guide", "expectText": "How a team uses this studio" }
   ]
 }
