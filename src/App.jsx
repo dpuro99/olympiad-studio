@@ -13,6 +13,7 @@ import CompilerTool from './components/general/dashboard/CompilerTool.jsx';
 import { loadProfile, saveProfile } from './components/general/dashboard/profileStore.js';
 import { normalizeProfile, setDisplayName, setLevel, toggleStar } from './components/general/dashboard/profileUtils.js';
 import ConfirmDialog from './components/general/ui/ConfirmDialog.jsx';
+import GlobalSearch from './components/general/ui/GlobalSearch.jsx';
 import { BASE_PATH, homeHref, dashboardHref, allToolsHref, compilerHref, notFoundHref } from './routing/siteRoutes.js';
 
 const THEME_KEY = 'olympiad-studio-theme';
@@ -191,6 +192,8 @@ export default function App({ route: rawRoute }) {
   const [clientToolsReady, setClientToolsReady] = useState(false);
   const [starRequest, setStarRequest] = useState(null);
   const starOpenerRef = useRef(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const searchOpenerRef = useRef(null);
 
   const activeModule = route.kind === 'module' ? findModule(route.eventId, route.moduleId) : null;
   const activeGeneralTool = route.kind === 'general' ? GENERAL_TOOL_REGISTRY[route.toolId] : null;
@@ -203,6 +206,30 @@ export default function App({ route: rawRoute }) {
 
   const analyticsPage = route.path || homeHref();
   const analyticsPageTitle = activeToolLabel || (page === 'all-tools' ? 'All Tools' : 'Dashboard');
+
+  // Global search (Cmd/Ctrl+K)
+  useEffect(() => {
+    const handleKeyDown = (event) => {
+      if ((event.metaKey || event.ctrlKey) && event.key === 'k') {
+        event.preventDefault();
+        if (showLanding) return; // Don't open on landing
+        setSearchOpen(true);
+        searchOpenerRef.current = document.activeElement;
+        trackEvent('global_search_opened', {});
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [showLanding]);
+
+  const closeSearch = () => {
+    setSearchOpen(false);
+    searchOpenerRef.current?.focus();
+  };
+
+  const handleSearchNavigate = (href) => {
+    window.location.assign(href);
+  };
 
   useEffect(() => {
     trackPageView(analyticsPage, analyticsPageTitle);
@@ -460,6 +487,13 @@ export default function App({ route: rawRoute }) {
           onConfirm={confirmStar}
           onCancel={closeStarRequest}
           openerRef={starOpenerRef}
+        />
+      )}
+      {searchOpen && (
+        <GlobalSearch
+          isOpen={searchOpen}
+          onClose={closeSearch}
+          onNavigate={handleSearchNavigate}
         />
       )}
     </>

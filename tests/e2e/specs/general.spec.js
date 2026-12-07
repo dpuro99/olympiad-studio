@@ -89,3 +89,5 @@ test('coach guide opens and shows event workflows', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Tournament day' })).toBeVisible();
   expect(errors).toEqual([]);
 });
+
+
