@@ -160,7 +160,7 @@ Sequence (each its own session):
 - ✅ First-run experience: pick an event → suggested starter tool (Dashboard "Choose events" dropdown + star onboarding).
 - ✅ Coach-facing one-pager ("how a team uses this") — `CoachGuide.jsx` general tool, committed `09dcc72`.
 - ✅ Help-copy audit across all modules (purpose, units, practice-vs-official label visible) — explicit "practice only" in ToolHeader purpose for 6 tools, committed `00928c9`.
-- Search/quick-jump if module count makes navigation slow (~35+ modules by end of Phase 2) — All Tools already has search/filter; keyboard shortcuts TBD.
+- ✅ Search/quick-jump: Global Search (Cmd/Ctrl+K) opens a fuzzy search across all tools, events, and compilers; arrow-key navigation, Enter to open, Escape to close. Committed `4b2c415`.
 
 ## Continuous — Ops & quality (runs alongside every phase)
 
