@@ -5,7 +5,6 @@ import { ACTIVE_SEASON } from '../../src/seasons/manifest.js';
 import { fileStem, storageKey } from '../../src/seasons/storageKeys.js';
 
 export const BASE_PATH = '/olympiad-studio/';
-export const THEME_KEY = 'olympiad-studio-theme';
 export const PROFILE_KEY = 'olympiad-studio.profile';
 export const SCREENSHOT_DIR = 'test-results/screenshots';
 // First paint after a source edit races Astro's dependency optimization on the
@@ -36,11 +35,11 @@ export const COMPILER_FILE_STEMS = Object.fromEntries(
 
 /**
  * Astro serves real routes: there is no session navigation payload to seed.
- * Only the two browser-local settings the harness needs up front are seeded
- * here, before the first document load. Seeding is an initial state, not a
- * reset on every reload: an edited profile must survive navigation.
+ * Browser-local profile state is seeded before the first document load.
+ * Seeding is an initial state, not a reset on every reload: an edited profile
+ * must survive navigation.
  */
-export function seedBrowserState(page, { profile, rawProfile, theme } = {}) {
+export function seedBrowserState(page, { profile, rawProfile } = {}) {
   const seededProfile = profile
     ? {
       displayName: profile.displayName ?? 'Guest',
@@ -54,13 +53,10 @@ export function seedBrowserState(page, { profile, rawProfile, theme } = {}) {
     } else if (payload.profile && !localStorage.getItem(payload.profileKey)) {
       localStorage.setItem(payload.profileKey, JSON.stringify(payload.profile));
     }
-    if (payload.theme) localStorage.setItem(payload.themeKey, payload.theme);
   }, {
     profileKey: PROFILE_KEY,
-    themeKey: THEME_KEY,
     profile: seededProfile,
-    rawProfile,
-    theme: theme ?? null
+    rawProfile
   });
 }
 
@@ -99,7 +95,7 @@ export async function visit(page, route = '') {
 
 async function openRoute(page, route, options = {}) {
   const errors = trackConsoleIssues(page);
-  if (options.profile || options.rawProfile || options.theme) {
+  if (options.profile || options.rawProfile) {
     await seedBrowserState(page, options);
   }
   await visit(page, route, options);
@@ -149,10 +145,11 @@ export function trackConsoleIssues(page) {
     // Benign noise expected in guest/mock analytics mode. The URL matters here:
     // Chromium often omits it from the message text for a failed subresource.
     if (TELEMETRY_RE.test(`${text} ${locationUrl}`)) return;
-    // A stalled telemetry beacon can surface as a bare network-status message.
-    // Only ignore it when it is not coming from an app-resource URL; a failed
-    // app bundle is a real error and will also break rendering assertions.
-    if (/ERR_NETWORK_IO_SUSPENDED/i.test(text) && !/\/olympiad-studio\//.test(locationUrl)) return;
+    // A stalled telemetry beacon or a WSL/Windows network flap can surface as a
+    // bare network-status message. Only ignore it when it is not coming from a
+    // built app-resource URL; a failed app bundle is a real error and will also
+    // break rendering assertions.
+    if (/ERR_NETWORK_(IO_SUSPENDED|CHANGED)/i.test(text) && !/\/olympiad-studio\//.test(locationUrl)) return;
     issues.push(`console.error: ${text}`);
   });
   page.on('requestfailed', (request) => {
@@ -162,6 +159,11 @@ export function trackConsoleIssues(page) {
     // Windows interop browser; the console handler already ignores it.
     if (/google-analytics|googletagmanager|google|gapi|analytics/i.test(url)) return;
     const failure = request.failure()?.errorText || '';
+    // The dev server serves the unbundled module graph from /src/. A network
+    // adapter change during a long sweep fails those HMR module fetches with
+    // ERR_NETWORK_CHANGED even though the page rendered; built assets under the
+    // base path are still asserted below, so a real bundle failure cannot hide.
+    if (/ERR_NETWORK_CHANGED/i.test(failure) && !new URL(url).pathname.startsWith(BASE_PATH)) return;
     // Astro's ClientRouter can cancel a duplicate page fetch when a navigation
     // supersedes a prefetch. The rendering assertions prove the route loaded;
     // a cancelled asset still fails above, so it cannot hide a broken bundle.
@@ -212,13 +214,22 @@ export function openGeneralTool(page, { toolId, ...options }) {
   return openRoute(page, generalToolPath(toolId), options);
 }
 
-export async function expectModuleRendered(page, { label, expectText }) {
+/**
+ * A `requiresAuth` tool never mounts for a guest: App renders the shared
+ * AuthRequired view instead. The guard therefore asserts what a guest really
+ * gets, rather than a tool body that is deliberately unreachable.
+ */
+export async function expectModuleRendered(page, { label, expectText, requiresAuth = false }) {
   const h1 = page.locator('h1').filter({ hasText: label });
   await expect(h1).toBeVisible({ timeout: 20_000 });
-  if (expectText) {
+  const main = page.locator('#main-content');
+  if (requiresAuth) {
+    await expect(main.getByRole('heading', { name: `Sign in to use ${label}`, level: 2 })).toBeVisible();
+    await expect(main.getByRole('button', { name: 'Sign in with Google to unlock this tool' })).toBeVisible();
+  } else if (expectText) {
     // Scope to main content: the nav breadcrumb repeats the tool label but is
     // hidden at 375px, so a page-wide getByText().first() would match it first.
-    await expect(page.locator('#main-content').getByText(new RegExp(escapeRegExp(expectText))).first())
+    await expect(main.getByText(new RegExp(escapeRegExp(expectText))).first())
       .toBeVisible({ timeout: 20_000 });
   }
   await expectUniqueHeadingNames(page);

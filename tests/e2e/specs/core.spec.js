@@ -15,7 +15,7 @@ import {
   openModule,
   SEASON_YEAR,
   SHELL_READY_TIMEOUT,
-  THEME_KEY
+  visit
 } from '../helpers.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -67,18 +67,22 @@ test('guest can star an event on the dashboard and open one of its tools', async
   expect(errors).toEqual([]);
 });
 
-test('theme toggle flips the data-theme attribute and persists', async ({ page }) => {
-  await openDashboard(page, { theme: 'dark' });
-  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-  await expect.poll(() => page.evaluate((key) => localStorage.getItem(key), THEME_KEY)).toBe('dark');
-  await page.getByRole('button', { name: 'Switch to light mode' }).click();
+test('legacy dark preferences and system dark mode cannot change the site appearance', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('olympiad-studio-theme', 'dark');
+    localStorage.setItem('olympiad-studio.profile', JSON.stringify({ theme: 'dark' }));
+  });
+  await visit(page, 'dashboard');
+  await page.emulateMedia({ colorScheme: 'dark' });
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
-  await expect.poll(() => page.evaluate((key) => localStorage.getItem(key), THEME_KEY)).toBe('light');
-  await page.getByRole('button', { name: 'Switch to dark mode' }).click();
-  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-  await page.reload({ waitUntil: 'domcontentloaded' });
-  await page.waitForSelector('header', { timeout: SHELL_READY_TIMEOUT });
-  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await expect(page.locator('.app-nav-icon')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /Switch to .* mode/ })).toHaveCount(0);
+  const lightBackground = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+  expect(lightBackground).toBe('rgb(255, 248, 241)');
+  await page.getByRole('link', { name: 'All Tools', exact: true }).first().click();
+  await expect(page).toHaveURL(/\/olympiad-studio\/all-tools\/?$/);
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  await expect.poll(() => page.evaluate(() => getComputedStyle(document.body).backgroundColor)).toBe(lightBackground);
 });
 
 for (const event of appMap.events) {
@@ -113,7 +117,11 @@ for (const event of appMap.events) {
 for (const tool of appMap.generalTools) {
   test(`general/${tool.id} renders ("${tool.label}")`, async ({ page }, testInfo) => {
     const errors = await openGeneralTool(page, { toolId: tool.id });
-    await expectModuleRendered(page, { label: tool.label, expectText: tool.expectText });
+    await expectModuleRendered(page, {
+      label: tool.label,
+      expectText: tool.expectText,
+      requiresAuth: tool.requiresAuth
+    });
     await captureSnapshot(page, testInfo, `general_${tool.id}`);
     expect(errors).toEqual([]);
   });
@@ -122,7 +130,11 @@ for (const tool of appMap.generalTools) {
     const context = await browser.newContext({ viewport: { width: 375, height: 812 } });
     const page = await context.newPage();
     const errors = await openGeneralTool(page, { toolId: tool.id });
-    await expectModuleRendered(page, { label: tool.label, expectText: tool.expectText });
+    await expectModuleRendered(page, {
+      label: tool.label,
+      expectText: tool.expectText,
+      requiresAuth: tool.requiresAuth
+    });
     await expectNoHorizontalOverflow(page, 375);
     await page.screenshot({ path: `test-results/screenshots/mobile_general_${tool.id}.png`, fullPage: true });
     expect(errors).toEqual([]);

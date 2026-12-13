@@ -66,28 +66,20 @@ test('All Tools lists every registered event and every one of its tools', async 
   }
 });
 
-test('event sections fit a 375px phone and follow the theme tokens', async ({ browser }) => {
-  const readColors = async (theme) => {
-    const context = await browser.newContext({ viewport: { width: 375, height: 812 } });
-    const page = await context.newPage();
-    const errors = await openAllTools(page, { theme });
-    await page.emulateMedia({ colorScheme: theme });
-    await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
-    await expectNoHorizontalOverflow(page, 375);
-    const colors = await page.evaluate(() => ({
-      page: getComputedStyle(document.body).backgroundColor,
-      card: getComputedStyle(document.querySelector('.dashboard-tool-card')).backgroundColor,
-      band: getComputedStyle(document.querySelector('.event-section')).backgroundColor
-    }));
-    await page.screenshot({ path: `test-results/screenshots/all_tools_${theme}_375.png`, fullPage: true });
-    expect(errors).toEqual([]);
-    await context.close();
-    return colors;
-  };
-
-  const light = await readColors('light');
-  const dark = await readColors('dark');
-  expect(dark.page).not.toBe(light.page);
-  expect(dark.card).not.toBe(light.card);
-  expect(dark.band).not.toBe(light.band);
+test('event sections fit a 375px phone in the fixed light palette', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 375, height: 812 } });
+  const page = await context.newPage();
+  const errors = await openAllTools(page);
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  await expectNoHorizontalOverflow(page, 375);
+  const colors = await page.evaluate(() => ({
+    page: getComputedStyle(document.body).backgroundColor,
+    card: getComputedStyle(document.querySelector('.dashboard-tool-card')).backgroundColor,
+    band: getComputedStyle(document.querySelector('.event-section')).backgroundColor
+  }));
+  expect(colors.page).toBe('rgb(255, 248, 241)');
+  await page.screenshot({ path: 'test-results/screenshots/all_tools_light_375.png', fullPage: true });
+  expect(errors).toEqual([]);
+  await context.close();
 });

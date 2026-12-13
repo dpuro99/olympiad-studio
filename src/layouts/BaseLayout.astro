@@ -8,7 +8,7 @@ const canonical = new URL(Astro.url.pathname, Astro.site).href;
 ---
 
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="light">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -21,21 +21,6 @@ const canonical = new URL(Astro.url.pathname, Astro.site).href;
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.49.0/dist/tabler-icons.min.css" />
-    <script is:inline>
-      function applySavedTheme() {
-        try {
-          var savedTheme = window.localStorage.getItem('olympiad-studio-theme');
-          document.documentElement.setAttribute('data-theme', savedTheme === 'dark' ? 'dark' : 'light');
-        } catch {
-          document.documentElement.setAttribute('data-theme', 'light');
-        }
-      }
-      applySavedTheme();
-      // ClientRouter swaps <html> attributes from the incoming document, whose
-      // inline scripts are not re-executed. Reapply the browser's theme after
-      // each swap so a client-side navigation cannot flash the light theme.
-      document.addEventListener('astro:after-swap', applySavedTheme);
-    </script>
   </head>
   <body>
     <slot />

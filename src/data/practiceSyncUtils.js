@@ -2,6 +2,7 @@ import { compareClientTimes } from './practiceUtils.js';
 
 export const SYNC_MESSAGES = Object.freeze({
 	localSaved: 'Saved in this browser.',
+	savingToAccount: 'Saving to your account…',
 	accountSaved: 'Saved in this browser and to your account.',
 	accountFailed: 'Saved in this browser — account sync unavailable. Your local copy is safe.',
 	localCleared: 'Cleared in this browser.',

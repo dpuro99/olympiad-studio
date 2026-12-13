@@ -35,7 +35,7 @@ test.describe('persistent top navigation', () => {
     await expect(nav.locator('.app-nav-season i')).toHaveCount(0);
 
     // Exactly one of each: duplicated accessible names break strict locators.
-    await expect(page.getByRole('button', { name: 'Switch to dark mode' })).toHaveCount(1);
+    await expect(page.locator('.app-nav-icon')).toHaveCount(0);
     const signIn = page.getByRole('button', { name: 'Sign in', exact: true });
     await expect(signIn).toHaveCount(1);
     await expect(signIn).toHaveClass(/app-nav-btn-primary/);
@@ -80,9 +80,9 @@ test.describe('persistent top navigation', () => {
     await expect(signIn).toHaveClass(/app-nav-btn-primary/);
     await expect(nav.locator('.app-nav-guest-hint')).toHaveCount(0);
     await expect(nav.locator('.app-nav-season i')).toHaveCount(0);
-    await expect(page.getByRole('button', { name: 'Switch to dark mode' })).toHaveCount(1);
+    await expect(page.locator('.app-nav-icon')).toHaveCount(0);
 
-    for (const selector of ['.app-nav-pages', '.app-nav-season', '.app-nav-icon', '.app-nav-btn-primary']) {
+    for (const selector of ['.app-nav-pages', '.app-nav-season', '.app-nav-btn-primary']) {
       const height = await nav.locator(selector).first().evaluate((node) => node.getBoundingClientRect().height);
       expect(height).toBeCloseTo(36, 0);
     }

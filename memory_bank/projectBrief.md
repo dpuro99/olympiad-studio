@@ -27,5 +27,5 @@ The product should feel like a practical engineering workbench: clear about unit
 - `src/components/events/registry.js` is the source of truth for event/module registration.
 - Season-specific rule constants, citations, and storage/export name stems live in `src/seasons/` (`ACTIVE_SEASON` manifest, per-event `2027/` data, `ACTIVE_DATA` wiring); engines and JSX copy stay season-free.
 - Event-specific formulas, parsing, and UI belong inside the owning event directory.
-- Theme tokens are defined in `src/index.css` and applied through `data-theme`.
+- The fixed light palette uses design tokens defined in `src/index.css`; theme switching is not supported.
 - Unfinished functionality uses `live: false`.

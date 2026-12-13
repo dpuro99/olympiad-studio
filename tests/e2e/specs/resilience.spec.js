@@ -24,14 +24,12 @@ async function gotoModule(page, route) {
   return openModule(page, null, route);
 }
 
-test('theme changes rendered colors, not just the data-theme attribute', async ({ page }) => {
-  await openDashboard(page, { theme: 'light' });
+test('system dark mode does not change the fixed light palette', async ({ page }) => {
+  await openDashboard(page);
   const light = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
-  await page.getByRole('button', { name: 'Switch to dark mode' }).click();
-  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-  const dark = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
-  expect(dark).not.toBe(light);
-  await page.screenshot({ path: 'test-results/screenshots/theme_dark.png', fullPage: true });
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  await expect.poll(() => page.evaluate(() => getComputedStyle(document.body).backgroundColor)).toBe(light);
 });
 
 test('reference compiler survives disabled localStorage and still exports', async ({ page }) => {

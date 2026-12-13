@@ -17,18 +17,13 @@ const HOME_HREF = homeHref();
 export default function AppNav({
   currentUser,
   authLoading,
-  theme,
-  toggleTheme,
   page,
-  profile,
   activeToolLabel,
   dashboardHref,
   allToolsHref,
-  onProfileChange,
   onLogin,
   onLogout,
 }) {
-  const themeLabel = theme === 'dark' ? 'light' : 'dark';
   const pageLabel = PAGE_LABELS[page] || PAGE_LABELS.dashboard;
   const showTrail = Boolean(activeToolLabel);
 
@@ -85,19 +80,15 @@ export default function AppNav({
           <span className="app-nav-season" title={ACTIVE_SEASON.manualLabel}>
             {ACTIVE_SEASON.year}
           </span>
-          <button
-            type="button"
-            className="app-nav-icon"
-            aria-label={`Switch to ${themeLabel} mode`}
-            title={`Switch to ${theme === 'dark' ? 'Light' : 'Dark'} Mode`}
-            onClick={toggleTheme}
-          >
-            <i className={`ti ${theme === 'dark' ? 'ti-sun' : 'ti-moon'}`} aria-hidden="true" style={{ fontSize: 16 }}></i>
-          </button>
-          {currentUser ? (
+          {currentUser === undefined ? (
+            <span
+              className="app-nav-auth-placeholder"
+              aria-label="Checking sign-in status"
+              role="status"
+            />
+          ) : currentUser ? (
             <ProfileMenu
-              profile={profile}
-              onProfileChange={onProfileChange}
+              currentUser={currentUser}
               onLogout={onLogout}
             />
           ) : (

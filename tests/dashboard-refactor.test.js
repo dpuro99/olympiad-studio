@@ -51,11 +51,16 @@ test('the nav is constant, has a hover-free home link, and gates the profile men
   assert.match(nav, /<span className="app-nav-season"/);
   assert.match(nav, /currentUser \? \(/);
   assert.match(nav, /<ProfileMenu/);
+  assert.match(nav, /currentUser=\{currentUser\}/);
+  assert.match(nav, /app-nav-auth-placeholder/);
   assert.match(nav, /aria-label="Sign in"/);
   assert.doesNotMatch(nav, /Sign in with Google/);
   assert.match(css, /z-index:\s*50/);
   assert.doesNotMatch(profileMenu, /Sign in/);
   assert.match(profileMenu, /Log out/);
+  assert.doesNotMatch(profileMenu, /Display name/);
+  assert.doesNotMatch(profileMenu, /Competition level/);
+  assert.doesNotMatch(profileMenu, /<span>Theme<\/span>/);
 });
 
 test('the event picker uses one whole-row button per event and no helper paragraph', () => {
@@ -80,7 +85,15 @@ test('starring and unstarring use an in-app dialog instead of a native confirm',
   assert.match(app, /isStarred/);
   assert.match(app, /Add to My Events/);
   assert.match(app, /Remove from My Events/);
+  assert.match(app, /persistPrefs\(nextProfile\)/);
   assert.doesNotMatch(app, /window\.confirm\(/);
+});
+
+test('signed-in auth identity is cached and starts from the browser snapshot', () => {
+  assert.match(app, /olympiad-studio\.auth-user/);
+  assert.match(app, /useSyncExternalStore\(subscribeAuth/);
+  assert.match(app, /cachedUser \? JSON\.stringify\(cachedUser\) : SERVER_AUTH_SNAPSHOT/);
+  assert.match(app, /commitAuth\(session\?.*?\|\| null\)/);
 });
 
 test('stage pills use distinct pastel tokens and cards lift one pixel', () => {

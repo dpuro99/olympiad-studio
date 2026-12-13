@@ -4,7 +4,6 @@
 
 `src/App.jsx` is the React island hydrated on every generated Astro page. It manages:
 
-- theme state and synchronization to `document.documentElement[data-theme]`, using `useSyncExternalStore` server snapshots so prerendered HTML hydrates before the saved browser preference is adopted;
 - Supabase session initialization and auth-state subscriptions, with `sessionPending` shown only inside a genuinely gated `AuthRequired` view — the app shell never waits for `getSession()`;
 - the serializable `route` prop from Astro (`landing`, `dashboard`, `all-tools`, `module`, `compiler`, `general`, `not-found`); it never owns navigation state;
 - a browser-local **profile** (`{ displayName, level, starredEventIds }`) that decides which events appear on the Dashboard;
@@ -19,13 +18,13 @@ Tool pages are generated documents (`/events/:eventId/:moduleId`, `/compiler/:ev
 
 ## App Shell
 
-- `src/components/general/AppNav.jsx` is the one persistent sticky top bar with the same controls on every generated page: a hover-free brand home link, `Workspace pages` links (Dashboard / All Tools), a breadcrumb/back crumb **only while a tool page is open**, a standalone season chip, one 36px control row, and the only theme toggle. Guests get one solid primary `Sign in` button; the `Profile: …` popover (`NavPopover.jsx`) mounts only when `currentUser` exists and holds profile fields + `Log out`. The landing page links are ordinary generated anchors, so a guest reaches the workspace by navigating to `/dashboard/` or `/all-tools/`. There is deliberately no event picker in the nav; `NavPopover.jsx` also backs the in-page `EventPicker.jsx`.
+- `src/components/general/AppNav.jsx` is the one persistent sticky top bar with the same controls on every generated page: a hover-free brand home link, `Workspace pages` links (Dashboard / All Tools), a breadcrumb/back crumb **only while a tool page is open**, a standalone season chip, and the auth/profile control. The site uses a fixed light palette with no theme toggle. Guests get one solid primary `Sign in` button; the `Profile: …` popover (`NavPopover.jsx`) mounts only when `currentUser` exists and holds profile fields + `Log out`. The landing page links are ordinary generated anchors, so a guest reaches the workspace by navigating to `/dashboard/` or `/all-tools/`. There is deliberately no event picker in the nav; `NavPopover.jsx` also backs the in-page `EventPicker.jsx`.
 - The nav is a normal-flow `position: sticky` `<header className="app-nav">`, not `position: fixed`, so document scrolling is untouched and the print sheet (`.reference-print-area`) can never be clipped by it. `@media print` hides only `.app-nav` and `.skip-link`.
 - `App.jsx` renders the nav outside `AnimatePresence`, then either `LandingHome` or one `.dashboard-shell` containing a single `<main id="main-content" className="dashboard-content">`. A skip link precedes the nav. `Dashboard.jsx`, `AllTools.jsx` and `CompilerTool.jsx` render content only — they never create their own shell.
 - `dashboard/EventPicker.jsx` lives in the Dashboard hero. Its `Choose events (n)` panel lists `My Events` and `All events` with `Star`/`Unstar` buttons; `AllTools.jsx` repeats the same toggle on each event section. Starring adds an event to the profile and copies its tools onto the Dashboard; unstarring removes them there but never from All Tools. The profile persists through `profileStore.js`.
 - The Reference & Study Compiler is one full-screen tool (`dashboard/CompilerTool.jsx`): an event `<select>` over the six study-event configs, with the shared compiler rendered for the chosen event. No study data is copied or moved between events.
 - `src/components/general/dashboard/DashboardTracker.jsx` embeds the read-only objective rollup in the Dashboard. It reads the saved compiler sheets for starred study events through `objectiveTrackerUtils.js`/`objectiveTrackerSources.js` and opens the owning compiler; it owns no storage. It is account-aware only through `trackerAccountUtils.js` (`pickSheetCopy`, `composeSheetCopies`), a pure merge that reads the signed-in account copy with `practiceStore.loadPracticeRecord` and reuses the compiler's `planLocalLoad` rule: a device with no saved sheet adopts the account copy, a newer account copy on a linked browser is announced as a pending choice (the compiler is where the student decides), a browser copy owned by another account is never replaced, and a guest never reaches the network. The panel announces an unreachable account backup and any pending choices; it never writes, uploads or clears.
-- At ≤720 px the tool breadcrumb collapses to a single back-crumb and the dashboard cards/result panels stack; the nav keeps one theme control, one auth control and the two page buttons without horizontal overflow or wrapping (the profile trigger appears only when signed in). The in-page picker opens left-aligned so it stays on-screen.
+- At ≤720 px the tool breadcrumb collapses to a single back-crumb and the dashboard cards/result panels stack; the nav keeps one auth control and the two page buttons without horizontal overflow or wrapping (the profile trigger appears only when signed in). The in-page picker opens left-aligned so it stays on-screen.
 
 ## Season Boundary
 
@@ -127,7 +126,7 @@ Both pages are workbenches, not gates: every tool is a plain button, nothing is 
 
 - Use semantic buttons or links for interactive controls.
 - Keep hover styling in CSS rather than JavaScript mouse handlers.
-- Use theme variables instead of scattered hardcoded UI colors.
+- Use the fixed light-palette design tokens instead of scattered hardcoded UI colors.
 - Keep side effects in event handlers or effects, never during render.
 - Declare helpers before their use when doing so improves readability and avoids dependency/order errors.
 - Mutations need pending, success, and failure states that prevent accidental duplicate submissions.

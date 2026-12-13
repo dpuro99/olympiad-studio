@@ -4,6 +4,7 @@ import {
   DEFAULT_PROFILE,
   LEVEL_OPTIONS,
   PROFILE_KEY,
+  PREFERENCES_KEY,
   normalizeProfile,
   scopedEventIds,
   setDisplayName,
@@ -33,11 +34,18 @@ async function withWindow(storage, run) {
 
 test('a new profile is a guest with no stars', () => {
   assert.deepEqual(normalizeProfile(null, IDS), {
-    displayName: 'Guest', level: 'regional', starredEventIds: []
+    displayName: 'Guest', level: 'regional', starredEventIds: [], toolPreferences: {}, preferences: {}
   });
   assert.deepEqual(DEFAULT_PROFILE.starredEventIds, []);
   assert.deepEqual(LEVEL_OPTIONS.map((option) => option.value), ['regional', 'state', 'national']);
   assert.equal(PROFILE_KEY, 'olympiad-studio.profile');
+  assert.equal(PREFERENCES_KEY, 'olympiad-studio.user-preferences');
+});
+
+test('legacy theme preferences are ignored by the fixed-light profile', () => {
+  const profile = normalizeProfile({ theme: 'dark', starredEventIds: ['ev'] }, IDS);
+  assert.equal(Object.hasOwn(profile, 'theme'), false);
+  assert.deepEqual(profile.starredEventIds, ['ev']);
 });
 
 test('normalize drops stale and duplicate starred ids', () => {

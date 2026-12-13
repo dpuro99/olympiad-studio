@@ -1,38 +1,69 @@
-import { LEVEL_OPTIONS } from '../dashboard/profileUtils.js';
 import NavPopover from './NavPopover.jsx';
+import { allToolsHref, dashboardHref, generalToolHref } from '../../../routing/siteRoutes.js';
 
 /** The signed-in profile control; guests see the nav's sign-in button instead. */
-export default function ProfileMenu({ profile, onProfileChange, onLogout }) {
-  const displayName = profile.displayName || 'Guest';
-  const initial = displayName.trim().charAt(0).toUpperCase() || 'G';
+export default function ProfileMenu({ currentUser, onLogout }) {
+  const googleName = currentUser?.user_metadata?.full_name || currentUser?.user_metadata?.name;
+  const googleEmail = currentUser?.email;
+  const googleAvatar = currentUser?.user_metadata?.avatar_url || currentUser?.user_metadata?.picture;
+  const emailName = googleEmail?.split('@')[0] || '';
+  const displayUserName = googleName || emailName || 'Your profile';
+  const displayInitial = displayUserName.trim().charAt(0).toUpperCase() || 'U';
+  const showAvatar = !!googleAvatar;
 
   return (
     <NavPopover
-      label={`Profile: ${displayName}`}
-      panelLabel="Profile settings"
-      trigger={<><span className="profile-avatar" aria-hidden="true">{initial}</span><span className="profile-name">{displayName}</span><i className="ti ti-chevron-down" aria-hidden="true" /></>}
-    >
-      {() => (
-        <div className="profile-panel">
-          <label className="profile-field">
-            <span>Display name</span>
-            <input
-              type="text"
-              maxLength={40}
-              value={profile.displayName}
-              placeholder="Guest"
-              onChange={(event) => onProfileChange({ displayName: event.target.value })}
+      label={`Profile: ${displayUserName}`}
+      panelLabel="Account menu"
+      trigger={
+        <>
+          {showAvatar ? (
+            <img
+              src={googleAvatar}
+              alt=""
+              className="profile-avatar profile-avatar-image"
+              aria-hidden="true"
             />
-          </label>
-          <label className="profile-field">
-            <span>Competition level</span>
-            <select value={profile.level} onChange={(event) => onProfileChange({ level: event.target.value })}>
-              {LEVEL_OPTIONS.map((option) => (
-                <option key={option.value} value={option.value}>{option.label}</option>
-              ))}
-            </select>
-          </label>
-          <p className="profile-hint">Saved in this browser. Star events from Choose events on the Dashboard.</p>
+          ) : (
+            <span className="profile-avatar" aria-hidden="true">{displayInitial}</span>
+          )}
+          <span className="profile-name">{displayUserName}</span>
+          <i className="ti ti-chevron-down" aria-hidden="true" />
+        </>
+      }
+    >
+      {(close) => (
+        <div className="profile-panel">
+          <div className="profile-menu-account">
+            {showAvatar ? (
+              <img src={googleAvatar} alt="" className="profile-menu-avatar" aria-hidden="true" />
+            ) : (
+              <span className="profile-menu-avatar profile-menu-avatar-fallback" aria-hidden="true">{displayInitial}</span>
+            )}
+            <div className="profile-menu-account-copy">
+              <strong>{displayUserName}</strong>
+              {googleEmail && <span>{googleEmail}</span>}
+            </div>
+          </div>
+
+          <nav className="profile-menu-links" aria-label="Profile menu">
+            <a href={dashboardHref()} onClick={close}>
+              <i className="ti ti-layout-dashboard" aria-hidden="true" />
+              <span>Dashboard</span>
+              <i className="ti ti-chevron-right profile-menu-chevron" aria-hidden="true" />
+            </a>
+            <a href={allToolsHref()} onClick={close}>
+              <i className="ti ti-layout-grid" aria-hidden="true" />
+              <span>All Tools</span>
+              <i className="ti ti-chevron-right profile-menu-chevron" aria-hidden="true" />
+            </a>
+            <a href={generalToolHref('practice-history')} onClick={close}>
+              <i className="ti ti-history" aria-hidden="true" />
+              <span>Practice History</span>
+              <i className="ti ti-chevron-right profile-menu-chevron" aria-hidden="true" />
+            </a>
+          </nav>
+
           <button type="button" className="app-nav-btn profile-auth-action" onClick={onLogout}>
             Log out
           </button>

@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useRef, useSyncExternalStore, Suspense } from 'react';
+import { useState, useEffect, useMemo, useRef, useCallback, useSyncExternalStore, Suspense } from 'react';
 import { supabase } from './supabaseClient';
 import { trackEvent, trackPageView } from './analytics';
 import LandingHome from './components/general/LandingHome';
@@ -11,12 +11,12 @@ import Dashboard from './components/general/dashboard/Dashboard.jsx';
 import AllTools from './components/general/dashboard/AllTools.jsx';
 import CompilerTool from './components/general/dashboard/CompilerTool.jsx';
 import { loadProfile, saveProfile } from './components/general/dashboard/profileStore.js';
-import { normalizeProfile, setDisplayName, setLevel, toggleStar } from './components/general/dashboard/profileUtils.js';
+import { normalizeProfile, toggleStar } from './components/general/dashboard/profileUtils.js';
 import ConfirmDialog from './components/general/ui/ConfirmDialog.jsx';
 import GlobalSearch from './components/general/ui/GlobalSearch.jsx';
 import { BASE_PATH, homeHref, dashboardHref, allToolsHref, compilerHref, notFoundHref } from './routing/siteRoutes.js';
+import { useUserPreferences } from './data/useUserPreferences.js';
 
-const THEME_KEY = 'olympiad-studio-theme';
 const VALID_EVENT_IDS = Object.keys(EVENT_REGISTRY);
 const VALID_GENERAL_TOOL_IDS = Object.keys(GENERAL_TOOL_REGISTRY);
 const STUDY_EVENT_IDS = OBJECTIVE_TRACKER_SOURCES.map((source) => source.eventId);
@@ -30,6 +30,61 @@ const SERVER_PROFILE_SNAPSHOT = JSON.stringify({
 });
 let profileSnapshotCache;
 const profileListeners = new Set();
+const AUTH_USER_CACHE_KEY = 'olympiad-studio.auth-user';
+const SERVER_AUTH_SNAPSHOT = '"loading"';
+let authSnapshotCache;
+const authListeners = new Set();
+
+function subscribeAuth(listener) {
+  authListeners.add(listener);
+  return () => authListeners.delete(listener);
+}
+
+function getCachedAuthUser() {
+  try {
+    const raw = window.localStorage.getItem(AUTH_USER_CACHE_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+function getAuthSnapshot() {
+  if (authSnapshotCache === undefined) {
+    if (typeof window === 'undefined') {
+      authSnapshotCache = SERVER_AUTH_SNAPSHOT;
+    } else {
+      const cachedUser = getCachedAuthUser();
+      authSnapshotCache = cachedUser ? JSON.stringify(cachedUser) : SERVER_AUTH_SNAPSHOT;
+    }
+  }
+  return authSnapshotCache;
+}
+
+function getServerAuthSnapshot() {
+  return SERVER_AUTH_SNAPSHOT;
+}
+
+function commitAuth(user) {
+  const snapshotUser = user
+    ? {
+        id: user.id,
+        email: user.email,
+        user_metadata: user.user_metadata || {}
+      }
+    : null;
+  authSnapshotCache = JSON.stringify(snapshotUser);
+  try {
+    if (snapshotUser) {
+      window.localStorage.setItem(AUTH_USER_CACHE_KEY, JSON.stringify(snapshotUser));
+    } else {
+      window.localStorage.removeItem(AUTH_USER_CACHE_KEY);
+    }
+  } catch {
+    // Auth can still work for this tab when local storage is blocked.
+  }
+  authListeners.forEach((listener) => listener());
+}
 
 function subscribeProfile(listener) {
   profileListeners.add(listener);
@@ -53,41 +108,6 @@ function commitProfile(next) {
   profileSnapshotCache = JSON.stringify(next);
   saveProfile(next.profile);
   profileListeners.forEach((listener) => listener());
-}
-
-let themeSnapshotCache;
-const themeListeners = new Set();
-
-function subscribeTheme(listener) {
-  themeListeners.add(listener);
-  return () => themeListeners.delete(listener);
-}
-
-function getThemeSnapshot() {
-  if (themeSnapshotCache === undefined) {
-    try {
-      themeSnapshotCache = typeof window === 'undefined'
-        ? 'light'
-        : window.localStorage.getItem(THEME_KEY) === 'dark' ? 'dark' : 'light';
-    } catch {
-      themeSnapshotCache = 'light';
-    }
-  }
-  return themeSnapshotCache;
-}
-
-function getServerThemeSnapshot() {
-  return 'light';
-}
-
-function commitTheme(next) {
-  themeSnapshotCache = next;
-  try {
-    window.localStorage.setItem(THEME_KEY, next);
-  } catch {
-    // A blocked store only loses the preference; the toggle still works.
-  }
-  themeListeners.forEach((listener) => listener());
 }
 
 function findModule(eventId, moduleId) {
@@ -174,7 +194,7 @@ export default function App({ route: rawRoute }) {
   const showNotFound = route.kind === 'not-found';
   const page = route.kind === 'all-tools' ? 'all-tools' : 'dashboard';
 
-  // Profile and theme stay browser-local; a denied or corrupt store is reported
+  // The profile stays browser-local; a denied or corrupt store is reported
   // rather than silently presented as "no work saved".
   const profileSnapshot = useSyncExternalStore(
     subscribeProfile,
@@ -183,8 +203,12 @@ export default function App({ route: rawRoute }) {
   );
   const profileState = useMemo(() => JSON.parse(profileSnapshot), [profileSnapshot]);
   const profile = profileState.profile;
-  const theme = useSyncExternalStore(subscribeTheme, getThemeSnapshot, getServerThemeSnapshot);
-  const [currentUser, setCurrentUser] = useState(null);
+  const authSnapshot = useSyncExternalStore(subscribeAuth, getAuthSnapshot, getServerAuthSnapshot);
+  const currentUser = authSnapshot === SERVER_AUTH_SNAPSHOT
+    ? undefined
+    : authSnapshot === 'null'
+      ? null
+      : JSON.parse(authSnapshot);
   const [authLoading, setAuthLoading] = useState(false);
   const [sessionPending, setSessionPending] = useState(true);
   // Lazy tools resolve on the client but only render a fallback on the server.
@@ -192,6 +216,8 @@ export default function App({ route: rawRoute }) {
   const [clientToolsReady, setClientToolsReady] = useState(false);
   const [starRequest, setStarRequest] = useState(null);
   const starOpenerRef = useRef(null);
+  const [logoutRequest, setLogoutRequest] = useState(false);
+  const logoutOpenerRef = useRef(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const searchOpenerRef = useRef(null);
 
@@ -270,7 +296,7 @@ export default function App({ route: rawRoute }) {
 
     const finishInit = (session) => {
       if (!isMounted) return;
-      setCurrentUser(session?.user || null);
+      commitAuth(session?.user || null);
       setSessionPending(false);
     };
 
@@ -283,10 +309,16 @@ export default function App({ route: rawRoute }) {
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
       if (!isMounted) return;
-      setCurrentUser(session?.user || null);
+      commitAuth(session?.user || null);
       if (session?.user && event === 'SIGNED_IN') trackEvent('login_success', { method: 'google' });
       if (event === 'SIGNED_OUT') trackEvent('logout');
       setSessionPending(false);
+      // When the user signs in or out, reset the profile snapshot cache so the
+      // profile read re-reads from localStorage/Supabase instead of using the
+      // stale cached value.
+      if (event === 'SIGNED_IN' || event === 'SIGNED_OUT') {
+        profileSnapshotCache = undefined;
+      }
     });
 
     return () => {
@@ -295,12 +327,29 @@ export default function App({ route: rawRoute }) {
     };
   }, []);
 
-  const toggleTheme = () => {
-    const nextTheme = theme === 'dark' ? 'light' : 'dark';
-    trackEvent('theme_toggle', { theme: nextTheme });
-    commitTheme(nextTheme);
-    document.documentElement.setAttribute('data-theme', nextTheme);
-  };
+  // The preferences hook calls back with whatever it loaded or saved. Hold the
+  // latest profile state in a ref so this callback can be stable — an inline
+  // arrow here gives the hook a new dependency on every render, which used to
+  // re-run its load effects forever — without committing a stale snapshot.
+  const profileStateRef = useRef(profileState);
+  useEffect(() => {
+    profileStateRef.current = profileState;
+  });
+
+  const applyPreferences = useCallback((prefs) => {
+    commitProfile({
+      ...profileStateRef.current,
+      profile: normalizeProfile(prefs, VALID_EVENT_IDS)
+    });
+  }, []);
+
+  // User preferences hook - handles localStorage + Supabase sync
+  const {
+    persist: persistPrefs
+  } = useUserPreferences({
+    currentUser,
+    setPreferences: applyPreferences
+  });
 
   const handleGoogleLogin = async () => {
     try {
@@ -323,16 +372,25 @@ export default function App({ route: rawRoute }) {
     }
   };
 
-  const handleLogout = async () => {
-    await supabase.auth.signOut();
-    window.location.assign(homeHref());
+  // Logging out is a session-ending action, so it asks first. The real sign-out
+  // runs only from the confirmation dialog.
+  const requestLogout = () => {
+    logoutOpenerRef.current = document.activeElement;
+    setLogoutRequest(true);
   };
 
-  const updateProfile = (updater) => {
-    commitProfile({
-      ...profileState,
-      profile: typeof updater === 'function' ? updater(profileState.profile) : updater
-    });
+  const closeLogoutRequest = () => setLogoutRequest(false);
+
+  const confirmLogout = async () => {
+    setLogoutRequest(false);
+    try {
+      const { error } = await supabase.auth.signOut({ scope: 'local' });
+      if (error) throw error;
+      commitAuth(null);
+      window.location.assign(homeHref());
+    } catch (error) {
+      alert(error?.message || 'Could not log out. Please try again.');
+    }
   };
 
   const closeStarRequest = () => setStarRequest(null);
@@ -347,18 +405,14 @@ export default function App({ route: rawRoute }) {
 
   const confirmStar = () => {
     if (!starRequest) return;
-    updateProfile((prev) => toggleStar(prev, starRequest.eventId, VALID_EVENT_IDS));
+    const nextProfile = toggleStar(profile, starRequest.eventId, VALID_EVENT_IDS);
+    commitProfile({
+      ...profileState,
+      profile: nextProfile
+    });
+    persistPrefs(nextProfile);
     trackEvent('event_starred', { event_id: starRequest.eventId });
     setStarRequest(null);
-  };
-
-  const handleProfileChange = (patch) => {
-    updateProfile((prev) => {
-      let next = prev;
-      if ('displayName' in patch) next = setDisplayName(next, patch.displayName);
-      if ('level' in patch) next = setLevel(next, patch.level);
-      return next;
-    });
   };
 
   // The compiler's event switch is a navigation action: each compiler event has
@@ -461,16 +515,12 @@ export default function App({ route: rawRoute }) {
       <AppNav
         currentUser={currentUser}
         authLoading={authLoading}
-        theme={theme}
-        toggleTheme={toggleTheme}
         page={page}
-        profile={profile}
         activeToolLabel={activeToolLabel}
         dashboardHref={dashboardHref()}
         allToolsHref={allToolsHref()}
-        onProfileChange={handleProfileChange}
         onLogin={handleGoogleLogin}
-        onLogout={handleLogout}
+        onLogout={requestLogout}
       />
       {showLanding
         ? <LandingHome currentUser={currentUser} />
@@ -487,6 +537,17 @@ export default function App({ route: rawRoute }) {
           onConfirm={confirmStar}
           onCancel={closeStarRequest}
           openerRef={starOpenerRef}
+        />
+      )}
+      {logoutRequest && (
+        <ConfirmDialog
+          icon="ti-logout"
+          title="Log out of Olympiad Studio?"
+          description="Practice you have saved stays saved: account backups are still there when you sign back in, and anything saved only in this browser stays on this device."
+          confirmLabel="Log out"
+          onConfirm={confirmLogout}
+          onCancel={closeLogoutRequest}
+          openerRef={logoutOpenerRef}
         />
       )}
       {searchOpen && (

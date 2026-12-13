@@ -89,8 +89,8 @@
     }
   ],
   "generalTools": [
-    { "id": "generic-timer", "label": "Generic Event Timer", "expectText": "Choose a timed window" },
-    { "id": "practice-history", "label": "Practice History", "expectText": "Your saved practice records" },
-    { "id": "coach-guide", "label": "Coach & Team Guide", "expectText": "How a team uses this studio" }
+    { "id": "generic-timer", "label": "Generic Event Timer", "expectText": "Choose a timed window", "requiresAuth": false },
+    { "id": "practice-history", "label": "Practice History", "expectText": "Your saved practice records", "requiresAuth": true },
+    { "id": "coach-guide", "label": "Coach & Team Guide", "expectText": "How a Science Olympiad team can use Olympiad Studio", "requiresAuth": false }
   ]
 }

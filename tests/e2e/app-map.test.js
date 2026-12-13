@@ -53,3 +53,22 @@ test('app-map.json general tools match the general registry exactly', () => {
     assert.ok(tool.expectText.length > 0, `general tool ${tool.id} needs expectText`);
   }
 });
+
+// A `requiresAuth` tool renders the AuthRequired gate for a guest, so the map
+// has to say so: the browser guard asserts the gate for those tools and the
+// tool body for the rest. Without this the two can silently disagree.
+test('app-map.json requiresAuth flags match the general registry', () => {
+  for (const tool of appMap.generalTools) {
+    const anchor = generalRegistrySource.indexOf(`id: '${tool.id}'`);
+    assert.notEqual(anchor, -1, `general registry is missing ${tool.id}`);
+    const nextEntry = generalRegistrySource.indexOf('Object.freeze({', anchor);
+    const block = generalRegistrySource.slice(anchor, nextEntry === -1 ? undefined : nextEntry);
+    const flag = block.match(/requiresAuth: (true|false)/);
+    assert.ok(flag, `general registry entry ${tool.id} needs an explicit requiresAuth`);
+    assert.equal(
+      tool.requiresAuth,
+      flag[1] === 'true',
+      `app-map.json requiresAuth for ${tool.id} must match generalToolRegistry.js`
+    );
+  }
+});

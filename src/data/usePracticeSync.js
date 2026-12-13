@@ -42,6 +42,10 @@ export function usePracticeSync({
 	const mountedRef = useRef(true);
 	const generationRef = useRef(0);
 	const syncTimerRef = useRef(null);
+	// A debounced account write that has not fired yet. It is flushed on
+	// `pagehide`/hidden so closing the tab cannot leave the account behind the
+	// browser copy that was already written.
+	const pendingSyncRef = useRef(null);
 	const currentUserId = currentUser?.id ?? null;
 	const currentOwnerToken = currentUserId ? syncOwnerToken(currentUserId) : null;
 	const writeQueue = useMemo(() => createWriteQueue((payload) => store.savePracticeRecord(
@@ -58,7 +62,31 @@ export function usePracticeSync({
 		mountedRef.current = true;
 		return () => {
 			mountedRef.current = false;
+			pendingSyncRef.current = null;
 			if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
+		};
+	}, []);
+
+	// A silent, auto-persisting tool can be closed inside its debounce window.
+	// Flush the pending account write when the page is hidden or unloaded so the
+	// account copy keeps up with the browser copy.
+	useEffect(() => {
+		const flushPendingSync = () => {
+			const run = pendingSyncRef.current;
+			if (!run) return;
+			pendingSyncRef.current = null;
+			if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
+			syncTimerRef.current = null;
+			run();
+		};
+		const onVisibilityChange = () => {
+			if (document.visibilityState === 'hidden') flushPendingSync();
+		};
+		window.addEventListener('pagehide', flushPendingSync);
+		document.addEventListener('visibilitychange', onVisibilityChange);
+		return () => {
+			window.removeEventListener('pagehide', flushPendingSync);
+			document.removeEventListener('visibilitychange', onVisibilityChange);
 		};
 	}, []);
 
@@ -215,10 +243,20 @@ export function usePracticeSync({
 		const debounceMs = Number(options.debounceMs) > 0 ? Number(options.debounceMs) : 0;
 		const clientUpdatedAt = new Date().toISOString();
 		const value = normalize(data);
+		// The browser copy is written first and synchronously because it is the
+		// durability floor: a closed tab or a failed request must never lose the
+		// edit. It is not the store the student is told about, though — a
+		// signed-in save is reported by what happened to the account copy, and a
+		// failed account write falls back to this browser copy with a retry.
 		if (!writeLocal(value, clientUpdatedAt)) return false;
 		setConflict(null);
-		if (!quiet) setStatus({ message: localSavedMessage, tone: 'status' });
+		if (!currentUserId) {
+			if (!quiet) setStatus({ message: localSavedMessage, tone: 'status' });
+			return true;
+		}
+		if (!quiet) setStatus({ message: SYNC_MESSAGES.savingToAccount, tone: 'status' });
 		const runSync = () => {
+			pendingSyncRef.current = null;
 			void syncToAccount(
 				value,
 				clientUpdatedAt,
@@ -228,13 +266,15 @@ export function usePracticeSync({
 			);
 		};
 		if (debounceMs) {
+			pendingSyncRef.current = runSync;
 			if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
 			syncTimerRef.current = window.setTimeout(runSync, debounceMs);
 		} else {
+			pendingSyncRef.current = null;
 			runSync();
 		}
 		return true;
-	}, [writeLocal, syncToAccount, normalize, localSavedMessage, localAccountSavedMessage, localAccountFailedMessage]);
+	}, [writeLocal, syncToAccount, normalize, localSavedMessage, localAccountSavedMessage, localAccountFailedMessage, currentUserId]);
 
 	const clearLocal = useCallback(() => {
 		const clientUpdatedAt = new Date().toISOString();

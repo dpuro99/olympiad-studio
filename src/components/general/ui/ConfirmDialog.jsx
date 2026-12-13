@@ -11,6 +11,7 @@ export default function ConfirmDialog({
   description,
   confirmLabel = 'Confirm',
   cancelLabel = 'Cancel',
+  icon = 'ti-star',
   onConfirm,
   onCancel,
   openerRef
@@ -68,7 +69,7 @@ export default function ConfirmDialog({
         aria-describedby="confirm-dialog-description"
       >
         <span className="confirm-icon" aria-hidden="true">
-          <i className="ti ti-star" />
+          <i className={`ti ${icon}`} />
         </span>
         <h2 id="confirm-dialog-title" className="confirm-title">{title}</h2>
         <p id="confirm-dialog-description" className="confirm-description">{description}</p>

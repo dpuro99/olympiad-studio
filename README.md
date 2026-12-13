@@ -14,11 +14,18 @@ npm run dev
 
 ## Scripts
 
-- `npm run dev` — Astro dev server (base path `/olympiad-studio/`)
+- `npm run dev` — Astro dev server (base path `/olympiad-studio/`); starts one only if it is not already running
+- `npm run dev:stop` / `npm run dev:restart` / `npm run dev:status` — control that server (`dev:raw` is the bare `astro dev`)
 - `npm test` — Node's built-in test runner over `tests/`; single file: `npm test -- tests/electricvehicle-score.test.js`
 - `npm run lint` — ESLint
 - `npm run build` — production build to `dist/`
 - `npm run deploy` — build then publish `dist/` with `gh-pages`
+- `npm run hooks:install` — point this clone's git hooks at `scripts/githooks` (also runs on `npm install`)
+
+Publishing is automatic in two ways, and both publish the **working tree**:
+
+- `npm run deploy:watch` rebuilds and republishes a few seconds after any change under `src/`, `public/` or a build config file (`-- --delay <ms>` changes the wait, `-- --no-initial` skips the publish on start). Saves are debounced, publishes never overlap, and only one watcher can run at a time. GitHub Pages then takes roughly a minute, so expect the live site ~1–2 min behind a save; `npm run dev` remains the instant local view.
+- Pushing `main` also deploys: the tracked `pre-push` hook runs `npm run deploy` and aborts the push if the build fails. `DEPLOY_SKIP=1 git push` skips it, and pushes to other branches never deploy. Because the watcher already publishes the tree, the hook reports uncommitted changes but no longer blocks them.
 
 Node is invoked through npm; there is no standalone `node` on the shell PATH.
 
