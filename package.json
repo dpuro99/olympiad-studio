@@ -1,18 +1,25 @@
 {
-  "name": "science-olympiad-lab",
+  "name": "olympiad-studio",
   "private": true,
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "astro dev",
+    "dev": "node scripts/dev-ensure.mjs",
+    "dev:raw": "astro dev",
+    "dev:stop": "node scripts/dev-ensure.mjs --stop",
+    "dev:restart": "node scripts/dev-ensure.mjs --restart",
+    "dev:status": "node scripts/dev-ensure.mjs --status",
     "build": "astro build",
     "deploy": "npm run build && gh-pages -d dist --dotfiles",
+    "deploy:watch": "node scripts/deploy-watch.mjs",
     "lint": "eslint .",
     "test": "node --test",
     "test:e2e": "playwright test",
     "test:e2e:changed": "node tests/e2e/incremental.mjs",
     "audit": "npm run test:e2e:changed",
-    "preview": "astro preview"
+    "preview": "astro preview",
+    "hooks:install": "node scripts/install-hooks.mjs",
+    "prepare": "node scripts/install-hooks.mjs"
   },
   "dependencies": {
     "@astrojs/react": "^7.1.9",

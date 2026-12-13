@@ -1,0 +1,49 @@
+#!/bin/sh
+# Publish the static site whenever `main` is pushed (GitHub Pages).
+# Installed by `npm run hooks:install` (also runs automatically via `prepare`).
+#
+# Skip a single push with:  DEPLOY_SKIP=1 git push
+set -eu
+
+cd "$(git rev-parse --show-toplevel)"
+
+if [ "${DEPLOY_SKIP:-0}" = "1" ]; then
+  echo "pre-push: DEPLOY_SKIP=1 — skipping deploy."
+  exit 0
+fi
+
+# Git feeds "<local ref> <local sha> <remote ref> <remote sha>" on stdin.
+# Only a push that updates main publishes; feature branches stay local.
+deploy=0
+if [ -t 0 ]; then
+  # Run by hand: assume the caller wants a deploy.
+  deploy=1
+else
+  while read -r _local_ref _local_sha remote_ref _remote_sha; do
+    if [ "$remote_ref" = "refs/heads/main" ]; then
+      deploy=1
+    fi
+  done
+fi
+
+if [ "$deploy" -ne 1 ]; then
+  echo "pre-push: nothing pushed to main — skipping deploy."
+  exit 0
+fi
+
+# `npm run deploy` builds the working tree, so a dirty push publishes code that
+# is not in the pushed commit. `npm run deploy:watch` now publishes the tree
+# continuously by design, so this only reports it instead of blocking the push.
+dirty=$(git status --porcelain)
+if [ -n "$dirty" ]; then
+  echo "pre-push: the working tree has uncommitted changes — publishing the tree as it is now:" >&2
+  printf '%s\n' "$dirty" | sed 's/^/  /' >&2
+fi
+
+echo "pre-push: publishing with npm run deploy (build + gh-pages)…"
+if ! npm run deploy; then
+  echo "pre-push: deploy failed — push aborted so the code and site cannot drift." >&2
+  echo "pre-push: fix the build, or push without deploying with DEPLOY_SKIP=1 git push." >&2
+  exit 1
+fi
+echo "pre-push: deploy finished."

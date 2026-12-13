@@ -27,7 +27,10 @@ export default defineConfig({
     { name: 'chromium', use: { ...devices['Desktop Chrome'] } }
   ],
   webServer: {
-    command: 'npm run dev -- --port 5173 --strictPort',
+    // dev:raw, not dev: Playwright must own and kill this process itself. The
+    // `npm run dev` wrapper is idempotent and would skip starting when a stale
+    // server is still listening, leaving the suite pointed at old code.
+    command: 'npm run dev:raw -- --port 5173 --strictPort',
     url: baseURL,
     reuseExistingServer: true,
     stdout: 'ignore',
