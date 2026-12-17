@@ -12,7 +12,7 @@ import {
   filterObjectiveRows
 } from './objectiveTrackerUtils.js';
 import { composeSheetCopies } from './trackerAccountUtils.js';
-import { syncMetaKey } from '../../../data/practiceUtils.js';
+import { readEnvelope } from '../../../data/recordEnvelope.js';
 import { practiceStore } from '../../../data/practiceStore.js';
 import { compilerHref } from '../../../routing/siteRoutes.js';
 
@@ -230,9 +230,11 @@ export default function DashboardTracker({ sources, currentUser = null }) {
       let unavailable = false;
       for (const source of sources) {
         try {
+          const raw = window.localStorage.getItem(source.config.storageKey);
+          const envelope = readEnvelope(window.localStorage.getItem(`${source.config.storageKey}.sync`));
           localReads[source.eventId] = {
-            raw: window.localStorage.getItem(source.config.storageKey),
-            meta: window.localStorage.getItem(syncMetaKey(source.config.storageKey))
+            raw,
+            meta: envelope ? { savedAt: envelope.savedAt, ownerToken: envelope.ownerToken, baseRevision: envelope.baseRevision, unsynced: envelope.unsynced } : null
           };
         } catch {
           // A denied read must never be presented as an empty browser.

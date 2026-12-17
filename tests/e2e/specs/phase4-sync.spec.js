@@ -97,7 +97,7 @@ const stateOf = (page) => page.evaluate(() => window.__practiceSyncState);
 const callCount = (page) => page.evaluate(() => window.__practiceSyncCalls.length);
 const storedJson = (page, key) => page.evaluate((storageKeyName) => localStorage.getItem(storageKeyName), key);
 
-test('ownerless browser practice waits for an explicit first backup', async ({ page }) => {
+test('ownerless browser practice is uploaded as the first backup when the account has no copy', async ({ page }) => {
 	await seedAndOpen(page, {
 		seedPayload: [RUN],
 		seedMeta: { clientUpdatedAt: OLD_STAMP },
@@ -105,19 +105,39 @@ test('ownerless browser practice waits for an explicit first backup', async ({ p
 		saveResult: { ok: true, data: [RUN] }
 	});
 
-	await page.waitForFunction(() => window.__practiceSyncState?.conflict?.reason === 'ownership-conflict');
-	expect(await callCount(page)).toBe(0);
-
-	await page.evaluate(() => window.__practiceSyncState.resolveConflict('keep-local'));
 	await page.waitForFunction(() => window.__practiceSyncCalls.length === 1);
-	await page.waitForFunction(() => window.__practiceSyncState?.status?.message === 'Kept your browser copy and updated the account backup.');
+	const call = await page.evaluate(() => window.__practiceSyncCalls[0]);
+	expect(call[0]).toBe('electricvehicle');
+	expect(call[1]).toBe('practice-runs');
+	expect(call[3]).toEqual([RUN]);
+	expect(call[4]).toBe(OLD_STAMP);
 
 	const state = await stateOf(page);
 	expect(state.conflict).toBeNull();
 	expect(state.entries).toEqual([RUN]);
+	// The browser record is claimed by this account too, so a later load sees one
+	// owner instead of asking which copy to keep.
 	const meta = JSON.parse(await storedJson(page, META_KEY));
 	expect(meta.ownerToken).toBe(syncOwnerToken(USER_ID));
-	expect(meta.clientUpdatedAt).not.toBe(OLD_STAMP);
+	expect(meta.clientUpdatedAt).toBe(OLD_STAMP);
+});
+
+test('ownerless browser practice never overwrites an existing account copy without a choice', async ({ page }) => {
+	await seedAndOpen(page, {
+		seedPayload: [RUN],
+		seedMeta: { clientUpdatedAt: OLD_STAMP },
+		remoteRecord: { data: [{ label: 'account run' }], clientUpdatedAt: NEWER_REMOTE_STAMP },
+		saveResult: { ok: true, data: [RUN] }
+	});
+
+	await page.waitForFunction(() => window.__practiceSyncState?.conflict?.reason === 'ownership-conflict');
+	expect((await stateOf(page)).conflict.canKeepLocal).toBe(true);
+	expect(await callCount(page)).toBe(0);
+
+	await page.evaluate(() => window.__practiceSyncState.resolveConflict('keep-local'));
+	await page.waitForFunction(() => window.__practiceSyncCalls.length === 1);
+	expect((await page.evaluate(() => window.__practiceSyncCalls[0]))[3]).toEqual([RUN]);
+	expect((await stateOf(page)).conflict).toBeNull();
 });
 
 test('practice owned by another account cannot be backed up silently', async ({ page }) => {
@@ -190,7 +210,7 @@ test('a compiler sheet adopted from the account keeps its object payload', async
 	expect(await callCount(page)).toBe(0);
 });
 
-test('an ownerless compiler sheet waits for an explicit first backup', async ({ page }) => {
+test('an ownerless compiler sheet is uploaded as the first backup when the account has no copy', async ({ page }) => {
 	await seedAndOpen(page, {
 		seedPayload: SHEET,
 		seedMeta: { clientUpdatedAt: OLD_STAMP },
@@ -203,15 +223,14 @@ test('an ownerless compiler sheet waits for an explicit first backup', async ({ 
 		moduleId: 'reference-sheet'
 	});
 
-	await page.waitForFunction(() => window.__practiceSyncState?.conflict?.reason === 'ownership-conflict');
-	expect(await callCount(page)).toBe(0);
-
-	await page.evaluate(() => window.__practiceSyncState.resolveConflict('keep-local'));
 	await page.waitForFunction(() => window.__practiceSyncCalls.length === 1);
 	const call = await page.evaluate(() => window.__practiceSyncCalls[0]);
 	expect(call[0]).toBe('anatomy');
 	expect(call[1]).toBe('reference-sheet');
 	expect(call[3]).toEqual(SHEET);
+	const state = await stateOf(page);
+	expect(state.conflict).toBeNull();
+	expect(state.entries).toEqual(SHEET);
 	const meta = JSON.parse(await storedJson(page, COMPILER_META_KEY));
 	expect(meta.ownerToken).toBe(syncOwnerToken(USER_ID));
 });

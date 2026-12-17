@@ -63,7 +63,7 @@ test('a failed account write keeps the browser copy and stays retryable', () => 
   // saveOutcome already owns this: success is the account message, a failure is
   // the browser fallback with a retry, and a guest is never told sync failed.
   assert.match(practiceHook, /saveOutcome\(result, \{/);
-  assert.match(practiceHook, /pendingSave\.failureMessage/);
+  assert.match(practiceHook, /setPendingSave.*failureMessage/);
   assert.match(practiceHook, /localAccountFailedMessage/);
   assert.match(SYNC_MESSAGES.accountFailed, /browser/i);
   assert.equal(SYNC_MESSAGES.accountFailed.includes('Retry'), false);

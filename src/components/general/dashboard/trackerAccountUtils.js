@@ -3,8 +3,9 @@
 // compiler uses, but it never writes, uploads, clears, or shows one account's
 // backups to a different account.
 
-import { readSyncMeta, syncOwnerToken } from '../../../data/practiceUtils.js';
-import { planLocalLoad } from '../../../data/practiceSyncUtils.js';
+import { readEnvelope } from '../../../data/recordEnvelope.js';
+import { syncOwnerToken } from '../../../data/practiceUtils.js';
+import { planSyncLoad, SYNC_ACTIONS } from '../../../data/syncPlanner.js';
 
 const LOCAL = 'local';
 const ACCOUNT = 'account';
@@ -12,11 +13,17 @@ const NONE = 'none';
 
 function readBrowserCopy(raw, metaRaw) {
   if (typeof raw !== 'string' || !raw) return null;
-  const meta = readSyncMeta(metaRaw);
+  let envelope = null;
+  if (typeof metaRaw === 'string') {
+    envelope = readEnvelope(metaRaw);
+  } else if (metaRaw && typeof metaRaw === 'object') {
+    envelope = metaRaw;
+  }
   return {
     raw,
-    clientUpdatedAt: meta?.clientUpdatedAt ?? null,
-    ownerToken: meta?.ownerToken ?? null
+    envelope,
+    clientUpdatedAt: envelope?.savedAt ?? null,
+    ownerToken: envelope?.ownerToken ?? null
   };
 }
 
@@ -25,6 +32,8 @@ function readBrowserCopy(raw, metaRaw) {
  * A device with no saved sheet adopts the account backup (the point of syncing);
  * a newer account copy on a browser that owns the sheet is reported as pending,
  * because the compiler asks the student to choose before overwriting anything.
+ * A browser-only sheet with no account copy needs no prompt: the compiler
+ * uploads it as the first backup, so the tracker simply reports it.
  */
 export function pickSheetCopy({ localRaw = null, localMetaRaw = null, remoteRecord = null, currentUser = null }) {
   const local = readBrowserCopy(localRaw, localMetaRaw);
@@ -35,16 +44,16 @@ export function pickSheetCopy({ localRaw = null, localMetaRaw = null, remoteReco
 
   if (!currentUser || !remote) return localOnly;
 
-  const outcome = planLocalLoad({
-    localRecord: local ? { clientUpdatedAt: local.clientUpdatedAt, ownerToken: local.ownerToken } : null,
-    remoteRecord: remote,
+  const decision = planSyncLoad({
+    local: local ? { present: true, envelope: local.envelope, data: JSON.parse(local.raw) } : null,
+    remote: { revision: remote.revision ?? 0, data: remote.data, clientUpdatedAt: remote.clientUpdatedAt },
     currentOwnerToken: syncOwnerToken(currentUser.id)
   });
 
-  if (outcome.kind === 'adopt-remote') {
-    return { raw: JSON.stringify(remote.data), source: ACCOUNT, pending: false };
+  if (decision.action === SYNC_ACTIONS.ADOPT_REMOTE) {
+    return { raw: JSON.stringify(decision.remote.data), source: ACCOUNT, pending: false };
   }
-  if (outcome.kind === 'conflict' || outcome.kind === 'ownership-conflict') {
+  if (decision.action === SYNC_ACTIONS.CONFLICT || decision.action === SYNC_ACTIONS.FOREIGN_LOCAL) {
     return { ...localOnly, pending: true };
   }
   return localOnly;

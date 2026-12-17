@@ -1,5 +1,3 @@
-import { compareClientTimes } from './practiceUtils.js';
-
 export const SYNC_MESSAGES = Object.freeze({
 	localSaved: 'Saved in this browser.',
 	savingToAccount: 'Saving to your account…',
@@ -13,44 +11,12 @@ export const SYNC_MESSAGES = Object.freeze({
 	foreignConflict: 'This browser’s saved practice is linked to a different account. Sign in as that account to sync it, or keep the account copy here.',
 	keptLocal: 'Kept your browser copy and updated the account backup.',
 	keptAccount: 'Kept the account copy and updated this browser.',
+	merged: 'Merged both copies and updated your account.',
+	draftSynced: 'Pending changes from this browser were saved to your account.',
+	foreignPreferencesCleared: 'Preferences saved by a different account were cleared from this browser.',
 	remoteInvalid: 'The account backup has an unexpected format. Your browser copy is unchanged.',
 	retry: 'Retry account sync'
 });
-
-/**
- * Decide what a signed-in load should do without ever inventing history:
- * an empty account row keeps local work, a first-time account record can be
- * adopted, and a genuinely newer account copy is surfaced as an explicit choice.
- */
-export function loadOutcome(localRecord, remoteRecord) {
-	if (!remoteRecord) return { kind: 'empty', record: localRecord };
-	if (!localRecord) return { kind: 'adopt-remote', record: remoteRecord };
-	if (compareClientTimes(remoteRecord, localRecord) > 0) {
-		return { kind: 'conflict', localRecord, remoteRecord };
-	}
-	return { kind: 'keep-local', record: localRecord };
-}
-
-/**
- * Local practice has no account owner until a signed-in browser claims it.
- * Never upload ownerless work or another account's work automatically: ask the
- * student to choose, and never offer to copy a foreign record into a new account.
- */
-export function planLocalLoad({ localRecord, remoteRecord, currentOwnerToken }) {
-	if (!localRecord) {
-		return remoteRecord ? { kind: 'adopt-remote', record: remoteRecord } : { kind: 'empty', record: null };
-	}
-	const localOwner = localRecord.ownerToken ?? null;
-	if (currentOwnerToken && (!localOwner || localOwner !== currentOwnerToken)) {
-		return {
-			kind: 'ownership-conflict',
-			localRecord,
-			remoteRecord,
-			canKeepLocal: Boolean(localOwner) === false
-		};
-	}
-	return loadOutcome(localRecord, remoteRecord);
-}
 
 /**
  * Map a save result to the one status a tool should show. A failed account
@@ -69,9 +35,8 @@ export function saveOutcome(result, messages = {}) {
 }
 
 /**
- * Serialize whole-payload upserts and label each result with whether it is the
- * newest queued write. A stale result must never overwrite newer status or
- * retry state.
+ * Serialize account writes and label each result with whether it is the newest
+ * queued write. A stale result must never overwrite newer status or retry state.
  */
 export function createWriteQueue(write) {
 	let tail = Promise.resolve();

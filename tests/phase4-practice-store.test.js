@@ -2,21 +2,19 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ACTIVE_SEASON } from '../src/seasons/manifest.js';
 import {
-	compareClientTimes,
 	fromRow,
-	newestWins,
 	practiceKey,
 	practiceScope,
-	readSyncMeta,
-	syncMetaJson,
 	syncMetaKey,
 	syncOwnerToken,
 	toRow
 } from '../src/data/practiceUtils.js';
-import { createWriteQueue, loadOutcome, planLocalLoad } from '../src/data/practiceSyncUtils.js';
+import { createWriteQueue } from '../src/data/practiceSyncUtils.js';
 import { createPracticeStore } from '../src/data/practiceStore.js';
+import { emptyEnvelope, markDraft, markOwned, readEnvelope, writeEnvelope } from '../src/data/recordEnvelope.js';
+import { SYNC_ACTIONS, planSyncLoad } from '../src/data/syncPlanner.js';
 
-function fakeClient({ userId = 'user-a', result = { data: null, error: null }, throwOnQuery = false } = {}) {
+function fakeClient({ userId = 'user-a', result = { data: null, error: null }, rpcResult = { data: { status: 'saved', revision: 1, payload: [] }, error: null }, throwOnQuery = false } = {}) {
 	const calls = [];
 	const builder = {
 		select(fields) {
@@ -25,6 +23,10 @@ function fakeClient({ userId = 'user-a', result = { data: null, error: null }, t
 		},
 		eq(column, value) {
 			calls.push({ method: 'eq', column, value });
+			return this;
+		},
+		order(column, options) {
+			calls.push({ method: 'order', column, options });
 			return this;
 		},
 		async maybeSingle() {
@@ -49,6 +51,11 @@ function fakeClient({ userId = 'user-a', result = { data: null, error: null }, t
 			from(table) {
 				calls.push({ method: 'from', table });
 				return builder;
+			},
+			async rpc(fn, args) {
+				calls.push({ method: 'rpc', fn, args });
+				if (throwOnQuery) throw new Error('network down');
+				return rpcResult;
 			}
 		}
 	};
@@ -72,80 +79,89 @@ test('row conversion preserves the exact localStorage payload and client clock',
 	assert.equal(row.kind, 'practice-runs');
 	assert.equal(row.season_year, ACTIVE_SEASON.year);
 	assert.deepEqual(row.data, payload);
-	assert.deepEqual(fromRow(row), { data: payload, clientUpdatedAt: '2026-11-29T10:00:00Z' });
+	assert.deepEqual(fromRow(row), { data: payload, clientUpdatedAt: '2026-11-29T10:00:00Z', revision: 1 });
 	assert.equal(fromRow(null), null);
 	assert.throws(() => toRow('', 'electricvehicle', 'practice-runs', ACTIVE_SEASON, [], 'now'), /signed-in/);
 });
 
-test('newestWins compares client clocks and keeps local on ties or bad remote clocks', () => {
-	const older = { data: ['old'], clientUpdatedAt: '2026-11-29T09:00:00Z' };
-	const newer = { data: ['new'], clientUpdatedAt: '2026-11-29T10:00:00Z' };
-	assert.equal(compareClientTimes(newer, older), 1);
-	assert.equal(compareClientTimes(older, newer), -1);
-	assert.equal(compareClientTimes(older, older), 0);
-	assert.equal(newestWins(older, newer), newer);
-	assert.equal(newestWins(newer, older), newer);
-	assert.equal(newestWins(older, { ...newer, clientUpdatedAt: null }), older);
-	assert.equal(newestWins(null, newer), newer);
-	assert.equal(newestWins(older, null), older);
-});
-
-test('sync metadata stays beside the payload and never writes the raw user UUID', () => {
+test('sync metadata envelope stays beside the payload and never writes the raw user UUID', () => {
 	const key = syncMetaKey('olympiad-studio.ev-c.2027-practice-runs');
 	const userId = '11111111-2222-4333-8444-555555555555';
 	const owner = syncOwnerToken(userId);
 	assert.equal(key, 'olympiad-studio.ev-c.2027-practice-runs.sync');
 	assert.match(owner, /^acct-[0-9a-f]{16}$/);
 	assert.notEqual(owner, userId);
-	assert.doesNotMatch(syncMetaJson('2026-11-29T10:00:00Z', owner), /11111111-2222/);
-	assert.deepEqual(readSyncMeta(syncMetaJson('2026-11-29T10:00:00Z', owner)), {
-		clientUpdatedAt: '2026-11-29T10:00:00Z',
-		ownerToken: owner
+	const envelope = writeEnvelope(markDraft(markOwned(emptyEnvelope(null), owner), '2026-11-29T10:00:00Z'));
+	assert.doesNotMatch(envelope, /11111111-2222/);
+	const read = readEnvelope(envelope);
+	assert.deepEqual(read, {
+		schemaVersion: 2,
+		ownerToken: owner,
+		baseRevision: 0,
+		unsynced: true,
+		pendingClear: false,
+		savedAt: '2026-11-29T10:00:00Z'
 	});
-	assert.deepEqual(readSyncMeta(syncMetaJson('2026-11-29T10:00:00Z')), {
-		clientUpdatedAt: '2026-11-29T10:00:00Z',
-		ownerToken: null
+	assert.deepEqual(readEnvelope(writeEnvelope(emptyEnvelope(owner))), {
+		schemaVersion: 2,
+		ownerToken: owner,
+		baseRevision: 0,
+		unsynced: false,
+		pendingClear: false,
+		savedAt: null
 	});
-	assert.equal(readSyncMeta('{broken'), null);
-	assert.equal(readSyncMeta(JSON.stringify({ clientUpdatedAt: 'not a date' })), null);
-	assert.equal(readSyncMeta(null), null);
+	assert.equal(readEnvelope('{broken'), null);
+	// Invalid date strings return null (corrupt sidecar), not a parsed envelope
+	assert.equal(readEnvelope(JSON.stringify({ clientUpdatedAt: 'not a date' })), null);
+	assert.equal(readEnvelope(null), null);
 });
 
-test('a load chooses the newer copy without inventing an account history', () => {
-	const local = { data: ['local'], clientUpdatedAt: '2026-11-29T09:00:00Z' };
-	const remote = { data: ['remote'], clientUpdatedAt: '2026-11-29T10:00:00Z' };
-	assert.deepEqual(loadOutcome(local, null), { kind: 'empty', record: local });
-	assert.deepEqual(loadOutcome(null, remote), { kind: 'adopt-remote', record: remote });
-	assert.deepEqual(loadOutcome(local, remote), { kind: 'conflict', localRecord: local, remoteRecord: remote });
-	assert.deepEqual(loadOutcome(remote, local), { kind: 'keep-local', record: remote });
+test('a load chooses the correct sync action based on revision', () => {
+	const localData = [{ id: 'local' }];
+	const remoteData = [{ id: 'remote' }];
+	const owner = syncOwnerToken('user-a');
+
+	// No local, has remote -> adopt
+	assert.deepEqual(planSyncLoad({ local: null, remote: { revision: 1, data: remoteData, clientUpdatedAt: '2026-11-29T10:00:00Z' }, currentOwnerToken: owner }),
+		{ action: SYNC_ACTIONS.ADOPT_REMOTE, remote: { revision: 1, data: remoteData, clientUpdatedAt: '2026-11-29T10:00:00Z' } });
+
+	// Has local, no remote -> first backup
+	assert.deepEqual(planSyncLoad({ local: { present: true, envelope: { ownerToken: owner, baseRevision: 0, unsynced: true }, data: localData }, remote: null, currentOwnerToken: owner }),
+		{ action: SYNC_ACTIONS.FIRST_BACKUP, local: { present: true, envelope: { ownerToken: owner, baseRevision: 0, unsynced: true }, data: localData } });
+
+	// Foreign local -> ownership conflict
+	assert.deepEqual(planSyncLoad({ local: { present: true, envelope: { ownerToken: syncOwnerToken('user-b'), baseRevision: 0, unsynced: true }, data: localData }, remote: null, currentOwnerToken: owner }),
+		{ action: SYNC_ACTIONS.FOREIGN_LOCAL, local: { present: true, envelope: { ownerToken: syncOwnerToken('user-b'), baseRevision: 0, unsynced: true }, data: localData }, canKeepLocal: false });
+
+	// Same base revision -> push draft
+	assert.deepEqual(planSyncLoad({ local: { present: true, envelope: { ownerToken: owner, baseRevision: 1, unsynced: true }, data: localData }, remote: { revision: 1, data: remoteData, clientUpdatedAt: '2026-11-29T10:00:00Z' }, currentOwnerToken: owner }),
+		{ action: SYNC_ACTIONS.PUSH_DRAFT, local: { present: true, envelope: { ownerToken: owner, baseRevision: 1, unsynced: true }, data: localData }, remote: { revision: 1, data: remoteData, clientUpdatedAt: '2026-11-29T10:00:00Z' } });
+
+	// Stale base revision -> conflict
+	assert.deepEqual(planSyncLoad({ local: { present: true, envelope: { ownerToken: owner, baseRevision: 0, unsynced: true }, data: localData }, remote: { revision: 1, data: remoteData, clientUpdatedAt: '2026-11-29T10:00:00Z' }, currentOwnerToken: owner }),
+		{ action: SYNC_ACTIONS.CONFLICT, reason: 'stale-draft', local: { present: true, envelope: { ownerToken: owner, baseRevision: 0, unsynced: true }, data: localData }, remote: { revision: 1, data: remoteData, clientUpdatedAt: '2026-11-29T10:00:00Z' }, canKeepLocal: true, canMerge: true });
 });
 
-test('ownerless and foreign browser records are never auto-backed up to another account', () => {
+test('ownerless browser work becomes the first backup only when the account has no copy', () => {
 	const ownerA = syncOwnerToken('user-a');
 	const ownerB = syncOwnerToken('user-b');
-	const local = { data: ['measured here'], clientUpdatedAt: '2026-11-29T09:00:00Z' };
-	const remote = { data: ['account'], clientUpdatedAt: '2026-11-29T10:00:00Z' };
+	const localData = [{ id: 'measured' }];
+	const remoteData = [{ id: 'account' }];
 
-	assert.deepEqual(
-		planLocalLoad({ localRecord: { ...local, ownerToken: ownerA }, remoteRecord: null, currentOwnerToken: ownerA }),
-		{ kind: 'empty', record: { ...local, ownerToken: ownerA } }
-	);
-	assert.deepEqual(
-		planLocalLoad({ localRecord: { ...local, ownerToken: null }, remoteRecord: null, currentOwnerToken: ownerA }),
-		{ kind: 'ownership-conflict', localRecord: { ...local, ownerToken: null }, remoteRecord: null, canKeepLocal: true }
-	);
-	assert.deepEqual(
-		planLocalLoad({ localRecord: { ...local, ownerToken: ownerB }, remoteRecord: null, currentOwnerToken: ownerA }),
-		{ kind: 'ownership-conflict', localRecord: { ...local, ownerToken: ownerB }, remoteRecord: null, canKeepLocal: false }
-	);
-	assert.equal(
-		planLocalLoad({ localRecord: { ...local, ownerToken: ownerB }, remoteRecord: remote, currentOwnerToken: ownerA }).canKeepLocal,
-		false
-	);
-	assert.deepEqual(
-		planLocalLoad({ localRecord: { ...local, ownerToken: ownerA }, remoteRecord: remote, currentOwnerToken: ownerA }),
-		{ kind: 'conflict', localRecord: { ...local, ownerToken: ownerA }, remoteRecord: remote }
-	);
+	// This account has no copy yet, so the browser record is uploaded as its
+	// first backup instead of asking a question with one sensible answer.
+	assert.deepEqual(planSyncLoad({ local: { present: true, envelope: { ownerToken: ownerA, baseRevision: 0, unsynced: true }, data: localData }, remote: null, currentOwnerToken: ownerA }),
+		{ action: SYNC_ACTIONS.FIRST_BACKUP, local: { present: true, envelope: { ownerToken: ownerA, baseRevision: 0, unsynced: true }, data: localData } });
+	assert.deepEqual(planSyncLoad({ local: { present: true, envelope: { ownerToken: null, baseRevision: 0, unsynced: true }, data: localData }, remote: null, currentOwnerToken: ownerA }),
+		{ action: SYNC_ACTIONS.FIRST_BACKUP, local: { present: true, envelope: { ownerToken: null, baseRevision: 0, unsynced: true }, data: localData } });
+	// Another account's work is never uploaded or replaced.
+	assert.deepEqual(planSyncLoad({ local: { present: true, envelope: { ownerToken: ownerB, baseRevision: 0, unsynced: true }, data: localData }, remote: null, currentOwnerToken: ownerA }),
+		{ action: SYNC_ACTIONS.FOREIGN_LOCAL, local: { present: true, envelope: { ownerToken: ownerB, baseRevision: 0, unsynced: true }, data: localData }, canKeepLocal: false });
+	// Ownerless work facing an existing account copy is a real two-sided choice.
+	assert.deepEqual(planSyncLoad({ local: { present: true, envelope: { ownerToken: null, baseRevision: 0, unsynced: true }, data: localData }, remote: { revision: 1, data: remoteData, clientUpdatedAt: '2026-11-29T10:00:00Z' }, currentOwnerToken: ownerA }),
+		{ action: SYNC_ACTIONS.CONFLICT, reason: 'ownerless', local: { present: true, envelope: { ownerToken: null, baseRevision: 0, unsynced: true }, data: localData }, remote: { revision: 1, data: remoteData, clientUpdatedAt: '2026-11-29T10:00:00Z' }, canKeepLocal: true, canMerge: true });
+	assert.deepEqual(planSyncLoad({ local: { present: true, envelope: { ownerToken: ownerA, baseRevision: 0, unsynced: true }, data: localData }, remote: { revision: 1, data: remoteData, clientUpdatedAt: '2026-11-29T10:00:00Z' }, currentOwnerToken: ownerA }),
+		{ action: SYNC_ACTIONS.CONFLICT, reason: 'stale-draft', local: { present: true, envelope: { ownerToken: ownerA, baseRevision: 0, unsynced: true }, data: localData }, remote: { revision: 1, data: remoteData, clientUpdatedAt: '2026-11-29T10:00:00Z' }, canKeepLocal: true, canMerge: true });
 });
 
 test('account writes are serialized and stale results cannot win', async () => {
@@ -199,17 +215,27 @@ test('load distinguishes unauthenticated, DB error, and offline', async () => {
 	assert.deepEqual(await offline.loadPracticeRecord('electricvehicle', 'practice-runs', ACTIVE_SEASON), { ok: false, reason: 'offline' });
 });
 
-test('save upserts one idempotent row and never throws a raw error', async () => {
+test('save calls the RPC with revision and handles conflict', async () => {
 	const payload = [{ label: 'run' }];
-	const { client, calls } = fakeClient();
+	const { client, calls } = fakeClient({ rpcResult: { data: { status: 'saved', revision: 2, payload }, error: null } });
 	const store = createPracticeStore(client);
-	const result = await store.savePracticeRecord('boomilever', 'build-log', ACTIVE_SEASON, payload, '2026-11-29T11:00:00Z');
-	assert.deepEqual(result, { ok: true, data: payload });
-	const upsert = calls.find((call) => call.method === 'upsert');
-	assert.equal(upsert.row.user_id, 'user-a');
-	assert.equal(upsert.row.event_id, 'boomilever-c');
-	assert.equal(upsert.options.onConflict, 'user_id,event_id,kind,season_year');
+	const result = await store.savePracticeRecord('boomilever', 'build-log', ACTIVE_SEASON, payload, '2026-11-29T11:00:00Z', 1);
+	assert.deepEqual(result, { ok: true, data: payload, revision: 2 });
+	const rpc = calls.find((call) => call.method === 'rpc');
+	assert.equal(rpc.fn, 'save_practice_record');
+	assert.equal(rpc.args.p_event_id, 'boomilever-c');
+	assert.equal(rpc.args.p_kind, 'build-log');
+	assert.equal(rpc.args.p_season_year, ACTIVE_SEASON.year);
+	assert.equal(rpc.args.p_base_revision, 1);
+
+	// Conflict case
+	const { client: client2 } = fakeClient({ rpcResult: { data: { status: 'conflict', revision: 2, payload: remoteData, client_updated_at: '2026-11-29T10:00:00Z' }, error: null } });
+	const store2 = createPracticeStore(client2);
+	const result2 = await store2.savePracticeRecord('boomilever', 'build-log', ACTIVE_SEASON, payload, '2026-11-29T11:00:00Z', 1);
+	assert.deepEqual(result2, { ok: false, reason: 'conflict', remote: { data: remoteData, clientUpdatedAt: '2026-11-29T10:00:00Z', revision: 2 } });
 
 	const offline = createPracticeStore(fakeClient({ throwOnQuery: true }).client);
 	assert.deepEqual(await offline.savePracticeRecord('boomilever', 'build-log', ACTIVE_SEASON, payload, 'now'), { ok: false, reason: 'offline' });
 });
+
+const remoteData = [{ label: 'remote' }];

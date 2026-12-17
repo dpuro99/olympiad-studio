@@ -8,7 +8,8 @@ const BODY = {
 
 /**
  * Shared conflict prompt for `usePracticeSync` consumers. A conflict is never
- * resolved automatically: the student picks which copy replaces both stores.
+ * resolved automatically: the student picks which copy replaces both stores,
+ * or merges them when the payload shape supports it.
  */
 export default function SyncConflictCard({
   conflict,
@@ -16,7 +17,8 @@ export default function SyncConflictCard({
   onResolve,
   title,
   keepLocalLabel = 'Keep this browser',
-  keepAccountLabel = 'Keep account'
+  keepAccountLabel = 'Keep account',
+  mergeLabel = 'Merge both'
 }) {
   if (!conflict) return null;
   const body = conflict.reason === 'ownership-conflict'
@@ -31,6 +33,9 @@ export default function SyncConflictCard({
           <Button onClick={() => onResolve('keep-local')} disabled={busy}>{keepLocalLabel}</Button>
         )}
         <Button onClick={() => onResolve('keep-account')} disabled={busy}>{keepAccountLabel}</Button>
+        {conflict.canMerge && (
+          <Button onClick={() => onResolve('merge')} disabled={busy} variant="outline">{mergeLabel}</Button>
+        )}
       </div>
     </Card>
   );

@@ -6,6 +6,10 @@ const migration = readFileSync(
   new URL('../supabase/migrations/20261129090000_practice_records.sql', import.meta.url),
   'utf8'
 );
+const revisions = readFileSync(
+  new URL('../supabase/migrations/20261213_sync_revisions.sql', import.meta.url),
+  'utf8'
+);
 const verification = readFileSync(
   new URL('../supabase/RLS_VERIFICATION.md', import.meta.url),
   'utf8'
@@ -54,12 +58,50 @@ test('verification checklist covers owner, anon, other-user and upsert checks', 
     'RLS check with real user UUIDs',
     'Anonymous role cannot read or write',
     'Another signed-in user cannot read or write user A\'s row',
-    'Upsert identity check'
+    'Upsert identity check',
+    'Server-owned revision checks'
   ]) {
     assert.ok(verification.includes(heading), `checklist needs: ${heading}`);
   }
   assert.match(verification, /set local role anon/);
   assert.match(verification, /set local role authenticated/);
   assert.match(verification, /on conflict \(user_id, event_id, kind, season_year\)/);
+  assert.match(verification, /save_practice_record/);
+  assert.match(verification, /save_user_preferences/);
   assert.doesNotMatch(verification, /service_role_key|postgres:\/\//i);
+});
+
+test('revisions are server-owned and bump on every update', () => {
+  for (const table of ['practice_records', 'user_preferences']) {
+    assert.match(
+      revisions,
+      new RegExp(`alter table public\\.${table}\\s+add column if not exists revision bigint not null default 1`)
+    );
+    assert.match(
+      revisions,
+      new RegExp(`create trigger ${table}_bump_revision\\s+before update on public\\.${table}[\\s\\S]*?bump_sync_revision`)
+    );
+  }
+  assert.match(revisions, /new\.revision := coalesce\(old\.revision, 0\) \+ 1/);
+  assert.match(revisions, /new\.updated_at := pg_catalog\.now\(\)/);
+});
+
+test('save RPCs are invoker-rights, RLS-guarded and revision-checked', () => {
+  for (const fn of ['save_practice_record', 'save_user_preferences']) {
+    assert.match(revisions, new RegExp(`create or replace function public\\.${fn}\\(`));
+    assert.match(revisions, new RegExp(`revoke all on function public\\.${fn}\\([^)]*\\) from public`));
+    assert.match(revisions, new RegExp(`grant execute on function public\\.${fn}\\([^)]*\\) to authenticated`));
+  }
+  assert.equal((revisions.match(/security invoker/g) || []).length, 2);
+  for (const fn of ['save_practice_record', 'save_user_preferences']) {
+    assert.match(
+      revisions,
+      new RegExp(`create or replace function public\\.${fn}\\([\\s\\S]*?security invoker\\s+set search_path = ''`)
+    );
+  }
+  assert.equal((revisions.match(/revision is distinct from coalesce\(p_base_revision, 0\)/g) || []).length, 2);
+  assert.equal((revisions.match(/return query select\s+'conflict'/g) || []).length, 4);
+  assert.equal((revisions.match(/for update/g) || []).length, 2);
+  assert.match(revisions, /coalesce\(p_client_updated_at, pg_catalog\.now\(\)\)/);
+  assert.doesNotMatch(revisions, /security definer|service_role/i);
 });

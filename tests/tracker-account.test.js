@@ -5,7 +5,7 @@ import {
 	composeSheetCopies,
 	pickSheetCopy
 } from '../src/components/general/dashboard/trackerAccountUtils.js';
-import { syncMetaJson, syncOwnerToken } from '../src/data/practiceUtils.js';
+import { syncOwnerToken } from '../src/data/practiceUtils.js';
 
 const USER = { id: 'user-1' };
 const OLDER = '2026-11-01T10:00:00.000Z';
@@ -13,8 +13,8 @@ const NEWER = '2026-11-02T10:00:00.000Z';
 const LOCAL_SHEET = JSON.stringify({ season: 2027, blocks: [{ id: 'a' }] });
 const ACCOUNT_SHEET = { season: 2027, blocks: [{ id: 'b' }] };
 
-function localMeta(clock, ownerToken = null) {
-	return syncMetaJson(clock, ownerToken);
+function localMeta(clock, ownerToken = null, baseRevision = 0) {
+	return { savedAt: clock, ownerToken, baseRevision, unsynced: true };
 }
 
 test('a guest sees only this browser’s copy and never touches the account', () => {
@@ -40,10 +40,11 @@ test('a device with no saved sheet adopts the account backup', () => {
 });
 
 test('a newer browser copy is kept over an older account copy', () => {
+	// Local has baseRevision matching remote.revision → PUSH_DRAFT (no conflict)
 	const copy = pickSheetCopy({
 		localRaw: LOCAL_SHEET,
-		localMetaRaw: localMeta(NEWER, syncOwnerToken(USER.id)),
-		remoteRecord: { data: ACCOUNT_SHEET, clientUpdatedAt: OLDER },
+		localMetaRaw: localMeta(NEWER, syncOwnerToken(USER.id), 1),
+		remoteRecord: { data: ACCOUNT_SHEET, clientUpdatedAt: OLDER, revision: 1 },
 		currentUser: USER
 	});
 	assert.equal(copy.source, 'local');
@@ -52,10 +53,11 @@ test('a newer browser copy is kept over an older account copy', () => {
 });
 
 test('a newer account copy on a linked browser is reported, not silently shown', () => {
+	// Local baseRevision (1) != remote.revision (2) → CONFLICT (stale-draft)
 	const copy = pickSheetCopy({
 		localRaw: LOCAL_SHEET,
-		localMetaRaw: localMeta(OLDER, syncOwnerToken(USER.id)),
-		remoteRecord: { data: ACCOUNT_SHEET, clientUpdatedAt: NEWER },
+		localMetaRaw: localMeta(OLDER, syncOwnerToken(USER.id), 1),
+		remoteRecord: { data: ACCOUNT_SHEET, clientUpdatedAt: NEWER, revision: 2 },
 		currentUser: USER
 	});
 	// The compiler asks before overwriting, so the tracker shows the same local
@@ -65,21 +67,23 @@ test('a newer account copy on a linked browser is reported, not silently shown',
 });
 
 test('ownerless browser work is never hidden behind the account copy', () => {
+	// Ownerless local (no ownerToken) with remote → CONFLICT (ownerless)
 	const copy = pickSheetCopy({
 		localRaw: LOCAL_SHEET,
-		localMetaRaw: localMeta(OLDER),
-		remoteRecord: { data: ACCOUNT_SHEET, clientUpdatedAt: NEWER },
+		localMetaRaw: localMeta(OLDER, null, 0),
+		remoteRecord: { data: ACCOUNT_SHEET, clientUpdatedAt: NEWER, revision: 1 },
 		currentUser: USER
 	});
 	assert.equal(copy.source, 'local');
 	assert.equal(copy.pending, true);
 });
 
-test('another account’s browser copy is never replaced by this account’s sheet', () => {
+test('another account\'s browser copy is never replaced by this account\'s sheet', () => {
+	// Foreign owner → FOREIGN_LOCAL
 	const copy = pickSheetCopy({
 		localRaw: LOCAL_SHEET,
-		localMetaRaw: localMeta(OLDER, syncOwnerToken('someone-else')),
-		remoteRecord: { data: ACCOUNT_SHEET, clientUpdatedAt: NEWER },
+		localMetaRaw: localMeta(OLDER, syncOwnerToken('someone-else'), 0),
+		remoteRecord: { data: ACCOUNT_SHEET, clientUpdatedAt: NEWER, revision: 1 },
 		currentUser: USER
 	});
 	assert.equal(copy.source, 'local');
@@ -88,10 +92,11 @@ test('another account’s browser copy is never replaced by this account’s she
 });
 
 test('a corrupt browser stamp is treated as unstamped rather than trusted', () => {
+	// Corrupt meta → treated as ownerless draft at revision 0, remote at revision 1 → CONFLICT
 	const copy = pickSheetCopy({
 		localRaw: LOCAL_SHEET,
 		localMetaRaw: 'not json',
-		remoteRecord: { data: ACCOUNT_SHEET, clientUpdatedAt: NEWER },
+		remoteRecord: { data: ACCOUNT_SHEET, clientUpdatedAt: NEWER, revision: 1 },
 		currentUser: USER
 	});
 	assert.equal(copy.pending, true);
@@ -107,11 +112,11 @@ test('compose omits not-started sheets and counts pending choices', () => {
 	const composed = composeSheetCopies({
 		sources,
 		localReads: {
-			anatomy: { raw: LOCAL_SHEET, meta: localMeta(NEWER, syncOwnerToken(USER.id)) },
-			circuitlab: { raw: LOCAL_SHEET, meta: localMeta(OLDER, syncOwnerToken(USER.id)) }
+			anatomy: { raw: LOCAL_SHEET, meta: localMeta(NEWER, syncOwnerToken(USER.id), 1) },
+			circuitlab: { raw: LOCAL_SHEET, meta: localMeta(OLDER, syncOwnerToken(USER.id), 1) }
 		},
 		remoteRecords: {
-			circuitlab: { data: ACCOUNT_SHEET, clientUpdatedAt: NEWER }
+			circuitlab: { data: ACCOUNT_SHEET, clientUpdatedAt: NEWER, revision: 2 }
 		},
 		currentUser: USER
 	});

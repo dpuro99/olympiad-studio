@@ -10,12 +10,14 @@ import { OBJECTIVE_TRACKER_SOURCES } from './components/general/dashboard/object
 import Dashboard from './components/general/dashboard/Dashboard.jsx';
 import AllTools from './components/general/dashboard/AllTools.jsx';
 import CompilerTool from './components/general/dashboard/CompilerTool.jsx';
-import { loadProfile, saveProfile } from './components/general/dashboard/profileStore.js';
+import { loadProfile, saveProfile, saveProfileOwner } from './components/general/dashboard/profileStore.js';
 import { normalizeProfile, toggleStar } from './components/general/dashboard/profileUtils.js';
 import ConfirmDialog from './components/general/ui/ConfirmDialog.jsx';
 import GlobalSearch from './components/general/ui/GlobalSearch.jsx';
+import SyncConflictCard from './components/general/ui/SyncConflictCard.jsx';
 import { BASE_PATH, homeHref, dashboardHref, allToolsHref, compilerHref, notFoundHref } from './routing/siteRoutes.js';
 import { useUserPreferences } from './data/useUserPreferences.js';
+import { syncOwnerToken } from './data/practiceUtils.js';
 
 const VALID_EVENT_IDS = Object.keys(EVENT_REGISTRY);
 const VALID_GENERAL_TOOL_IDS = Object.keys(GENERAL_TOOL_REGISTRY);
@@ -26,7 +28,8 @@ const STUDY_EVENT_IDS = OBJECTIVE_TRACKER_SOURCES.map((source) => source.eventId
 // hydration without an early-update warning or a hydration mismatch.
 const SERVER_PROFILE_SNAPSHOT = JSON.stringify({
   profile: normalizeProfile(null, VALID_EVENT_IDS),
-  error: null
+  error: null,
+  ownerToken: null
 });
 let profileSnapshotCache;
 const profileListeners = new Set();
@@ -105,8 +108,14 @@ function getServerProfileSnapshot() {
 }
 
 function commitProfile(next) {
-  profileSnapshotCache = JSON.stringify(next);
-  saveProfile(next.profile);
+  const snapshot = {
+    profile: next.profile,
+    error: next.error ?? null,
+    ownerToken: next.ownerToken ?? null
+  };
+  profileSnapshotCache = JSON.stringify(snapshot);
+  saveProfile(snapshot.profile);
+  saveProfileOwner(snapshot.ownerToken);
   profileListeners.forEach((listener) => listener());
 }
 
@@ -194,8 +203,8 @@ export default function App({ route: rawRoute }) {
   const showNotFound = route.kind === 'not-found';
   const page = route.kind === 'all-tools' ? 'all-tools' : 'dashboard';
 
-  // The profile stays browser-local; a denied or corrupt store is reported
-  // rather than silently presented as "no work saved".
+  // The browser snapshot hydrates immediately; signed-in preferences are
+  // reconciled with the account copy by useUserPreferences below.
   const profileSnapshot = useSyncExternalStore(
     subscribeProfile,
     getProfileSnapshot,
@@ -211,6 +220,9 @@ export default function App({ route: rawRoute }) {
       : JSON.parse(authSnapshot);
   const [authLoading, setAuthLoading] = useState(false);
   const [sessionPending, setSessionPending] = useState(true);
+  // The cached identity may render the navbar immediately, but it is not proof
+  // of a live Supabase session. Keep account reads/writes idle until verified.
+  const verifiedUser = sessionPending ? null : currentUser;
   // Lazy tools resolve on the client but only render a fallback on the server.
   // Hold them back for one tick so hydration sees the same tree the server sent.
   const [clientToolsReady, setClientToolsReady] = useState(false);
@@ -335,20 +347,48 @@ export default function App({ route: rawRoute }) {
   useEffect(() => {
     profileStateRef.current = profileState;
   });
+  // The signed-in id is read by stable callbacks, so it is mirrored in a ref
+  // rather than captured (which would make them change identity every render).
+  const currentUserIdRef = useRef(verifiedUser?.id ?? null);
+  useEffect(() => {
+    currentUserIdRef.current = verifiedUser?.id ?? null;
+  });
 
   const applyPreferences = useCallback((prefs) => {
+    const current = profileStateRef.current;
+    // A signed-in write belongs to this account. A guest edit keeps the token
+    // already on the profile, so a shared device cannot later hand this copy to
+    // whichever account signs in next.
+    const ownerToken = currentUserIdRef.current
+      ? syncOwnerToken(currentUserIdRef.current)
+      : current.ownerToken ?? null;
     commitProfile({
-      ...profileStateRef.current,
+      ...current,
+      ownerToken,
       profile: normalizeProfile(prefs, VALID_EVENT_IDS)
     });
   }, []);
 
+  // A profile authored before signing in may live only under the profile key,
+  // so the first account backup reads the shell's own loaded profile rather
+  // than assuming the preferences key was ever written.
+  const getLocalPreferences = useCallback(() => profileStateRef.current.profile, []);
+  const getLocalOwnerToken = useCallback(() => profileStateRef.current.ownerToken ?? null, []);
+
   // User preferences hook - handles localStorage + Supabase sync
   const {
-    persist: persistPrefs
+    persist: persistPrefs,
+    status: preferencesStatus,
+    busy: preferencesBusy,
+    retry: retryPreferences,
+    canRetry: canRetryPreferences,
+    conflict: preferencesConflict,
+    resolveConflict: resolvePreferencesConflict
   } = useUserPreferences({
-    currentUser,
-    setPreferences: applyPreferences
+    currentUser: verifiedUser,
+    setPreferences: applyPreferences,
+    getLocalPreferences,
+    getLocalOwnerToken
   });
 
   const handleGoogleLogin = async () => {
@@ -406,8 +446,12 @@ export default function App({ route: rawRoute }) {
   const confirmStar = () => {
     if (!starRequest) return;
     const nextProfile = toggleStar(profile, starRequest.eventId, VALID_EVENT_IDS);
+    const ownerToken = verifiedUser?.id
+      ? syncOwnerToken(verifiedUser.id)
+      : profileState.ownerToken ?? null;
     commitProfile({
       ...profileState,
+      ownerToken,
       profile: nextProfile
     });
     persistPrefs(nextProfile);
@@ -453,7 +497,7 @@ export default function App({ route: rawRoute }) {
   } else if (activeGeneralTool) {
     if (!clientToolsReady) {
       RenderComponent = null;
-    } else if (!currentUser && activeGeneralTool.requiresAuth) {
+    } else if (!verifiedUser && activeGeneralTool.requiresAuth) {
       RenderComponent = renderAuthGate(activeGeneralTool);
     } else {
       const Component = activeGeneralTool.component;
@@ -462,22 +506,22 @@ export default function App({ route: rawRoute }) {
   } else if (route.kind === 'compiler') {
     RenderComponent = (
       <CompilerTool
-        key={currentUser?.id ?? 'guest'}
+        key={verifiedUser?.id ?? 'guest'}
         eventId={route.eventId}
-        currentUser={currentUser}
+        currentUser={verifiedUser}
         onCompilerChange={handleCompilerChange}
       />
     );
   } else if (activeModule) {
     if (!clientToolsReady) {
       RenderComponent = null;
-    } else if (!currentUser && activeModule.requiresAuth) {
+    } else if (!verifiedUser && activeModule.requiresAuth) {
       RenderComponent = renderAuthGate(activeModule);
     } else {
       const Component = activeModule.component;
       // A signed-in identity change remounts the tool, so an in-flight local
       // sync can never finish under a different account in the same tree.
-      RenderComponent = <Component key={currentUser?.id ?? 'guest'} mod={activeModule} currentUser={currentUser} />;
+      RenderComponent = <Component key={verifiedUser?.id ?? 'guest'} mod={activeModule} currentUser={verifiedUser} />;
     }
   } else if (route.kind === 'missing') {
     RenderComponent = (
@@ -492,7 +536,7 @@ export default function App({ route: rawRoute }) {
     RenderComponent = <AllTools profile={profile} onStar={handleStar} />;
   } else {
     RenderComponent = (
-      <Dashboard profile={profile} profileError={profileState.error} sources={OBJECTIVE_TRACKER_SOURCES} onStar={handleStar} currentUser={currentUser} />
+      <Dashboard profile={profile} profileError={profileState.error} sources={OBJECTIVE_TRACKER_SOURCES} onStar={handleStar} currentUser={verifiedUser} />
     );
   }
 
@@ -501,6 +545,53 @@ export default function App({ route: rawRoute }) {
       <main id="main-content" className={`dashboard-content${page === 'all-tools' && !activeTool ? ' all-tools-content' : ''}`}>
         {!showLanding && activeToolLabel && (
           <h1 className="dashboard-title dashboard-tool-title" style={{ marginBottom: 18 }}>{activeToolLabel}</h1>
+        )}
+        {verifiedUser && preferencesConflict && (
+          <SyncConflictCard
+            conflict={preferencesConflict}
+            busy={preferencesBusy}
+            onResolve={resolvePreferencesConflict}
+            title="Your profile changed in another session"
+            keepLocalLabel="Keep this browser"
+            keepAccountLabel="Keep account"
+          />
+        )}
+        {verifiedUser && !preferencesConflict && preferencesStatus.tone === 'error' && (
+          <div
+            role="alert"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: 12,
+              marginBottom: 16,
+              padding: '12px 16px',
+              border: '1px solid var(--color-border-danger)',
+              borderRadius: 'var(--radius-md)',
+              color: 'var(--color-text-danger)',
+              background: 'var(--color-background-secondary)'
+            }}
+          >
+            <span>{preferencesStatus.message}</span>
+            {canRetryPreferences && (
+              <button
+                type="button"
+                onClick={retryPreferences}
+                disabled={preferencesBusy}
+                style={{
+                  border: '1px solid var(--color-border-danger)',
+                  borderRadius: 'var(--radius-md)',
+                  padding: '7px 11px',
+                  color: 'var(--color-text-danger)',
+                  background: 'transparent',
+                  cursor: preferencesBusy ? 'wait' : 'pointer'
+                }}
+              >
+                Retry account sync
+              </button>
+            )}
+          </div>
         )}
         <Suspense fallback={<DelayedToolLoader />}>
           {RenderComponent}

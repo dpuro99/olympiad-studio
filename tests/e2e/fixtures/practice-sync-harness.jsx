@@ -45,5 +45,11 @@ export function PracticeSyncHarness() {
 	return <div id="practice-sync-status">{sync.status.message || 'idle'}</div>;
 }
 
+// Vite can evaluate this fixture twice for a single import (the /@fs alias and
+// the resolved module path are two URLs). Mounting a second React root into the
+// same container would double every save, so the root is created once.
 const container = document.getElementById('practice-sync-harness');
-if (container) createRoot(container).render(<PracticeSyncHarness />);
+if (container && !container.__practiceSyncRoot) {
+	container.__practiceSyncRoot = createRoot(container);
+	container.__practiceSyncRoot.render(<PracticeSyncHarness />);
+}

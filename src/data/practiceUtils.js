@@ -20,48 +20,19 @@ export function practiceScope(eventId, moduleId, season) {
 	};
 }
 
-/** Build the Supabase row shape from the same tokens as localStorage keys. */
-export function toRow(userId, eventId, moduleId, season, data, clientUpdatedAt) {
-	if (!userId) throw new Error('Account sync requires a signed-in user id.');
-	return {
-		user_id: userId,
-		...practiceScope(eventId, moduleId, season),
-		data,
-		client_updated_at: clientUpdatedAt
-	};
-}
-
-/** Read the payload and client clock back out of a Supabase row. */
+/**
+ * Read the payload, the display timestamp and the server revision back out of a
+ * Supabase row. `revision` is the only ordering authority for sync decisions;
+ * `clientUpdatedAt` is shown to the student and never compared.
+ */
 export function fromRow(row) {
 	if (!row || typeof row !== 'object') return null;
+	const revision = Number(row.revision);
 	return {
 		data: row.data ?? null,
-		clientUpdatedAt: row.client_updated_at ?? null
+		clientUpdatedAt: row.client_updated_at ?? null,
+		revision: Number.isInteger(revision) && revision >= 0 ? revision : 0
 	};
-}
-
-function timestamp(value) {
-	const millis = typeof value === 'number' ? value : Date.parse(value || '');
-	return Number.isFinite(millis) ? millis : null;
-}
-
-/** Compare client clocks; a missing or invalid clock always loses. */
-export function compareClientTimes(first, second) {
-	const firstTime = timestamp(first?.clientUpdatedAt);
-	const secondTime = timestamp(second?.clientUpdatedAt);
-	if (firstTime === null && secondTime === null) return 0;
-	if (firstTime === null) return -1;
-	if (secondTime === null) return 1;
-	return Math.sign(firstTime - secondTime);
-}
-
-/** Last-write-wins by client clock; a tie or a missing clock keeps local data. */
-export function newestWins(localRecord, remoteRecord) {
-	const local = localRecord && typeof localRecord === 'object' ? localRecord : null;
-	const remote = remoteRecord && typeof remoteRecord === 'object' ? remoteRecord : null;
-	if (!remote) return local;
-	if (!local) return remote;
-	return compareClientTimes(local, remote) >= 0 ? local : remote;
 }
 
 /** Metadata lives beside the payload so existing localStorage shapes stay intact. */
@@ -84,22 +55,20 @@ export function syncOwnerToken(userId) {
 	return `acct-${hash.toString(16).padStart(16, '0')}`;
 }
 
-export function syncMetaJson(clientUpdatedAt, ownerToken = null) {
-	const token = typeof ownerToken === 'string' && ownerToken ? ownerToken : null;
-	return JSON.stringify(token ? { clientUpdatedAt, ownerToken: token } : { clientUpdatedAt });
-}
-
-/** Corrupt or unavailable metadata is treated as an unstamped local record. */
-export function readSyncMeta(raw) {
-	if (!raw) return null;
-	try {
-		const parsed = JSON.parse(raw);
-		if (parsed && typeof parsed.clientUpdatedAt === 'string' && timestamp(parsed.clientUpdatedAt) !== null) {
-			const ownerToken = typeof parsed.ownerToken === 'string' && parsed.ownerToken ? parsed.ownerToken : null;
-			return { clientUpdatedAt: parsed.clientUpdatedAt, ownerToken };
-		}
-	} catch {
-		// An unreadable stamp never blocks local practice.
-	}
-	return null;
+/**
+ * Build a row object for the practice_records table (used by tests).
+ * The actual save uses RPC with individual parameters, but this mirrors the shape.
+ */
+export function toRow(userId, eventId, moduleId, season, data, clientUpdatedAt) {
+	if (!userId) throw new Error('signed-in user required');
+	const eventCode = practiceCode(eventId);
+	return {
+		user_id: userId,
+		event_id: eventCode,
+		kind: moduleId,
+		season_year: season.year,
+		data,
+		client_updated_at: clientUpdatedAt ?? new Date().toISOString(),
+		revision: 1
+	};
 }

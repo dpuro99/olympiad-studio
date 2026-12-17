@@ -43,5 +43,11 @@ export const supabase = {
       throw new Error('Supabase data access is not configured for this deployment.');
     }
     return getClient().from(table, options);
+  },
+  rpc(name, params, options) {
+    if (!isSupabaseConfigured) {
+      throw new Error('Supabase data access is not configured for this deployment.');
+    }
+    return getClient().rpc(name, params, options);
   }
 };

@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { loadOutcome, planLocalLoad, saveOutcome, SYNC_MESSAGES } from '../src/data/practiceSyncUtils.js';
+import { saveOutcome, SYNC_MESSAGES } from '../src/data/practiceSyncUtils.js';
 import { syncOwnerToken } from '../src/data/practiceUtils.js';
 import { safeParseRuns } from '../src/components/events/electricvehicle/scoreUtils.js';
 import { safeParseEntries } from '../src/components/events/boomilever/buildLogUtils.js';
+import { SYNC_ACTIONS, planSyncLoad } from '../src/data/syncPlanner.js';
 import { ACTIVE_SEASON } from '../src/seasons/manifest.js';
 import { anatomyReferenceCompilerConfig } from '../src/components/events/anatomy/referenceCompilerConfig.js';
 import { chemistryLabReferenceCompilerConfig } from '../src/components/events/chemlab/referenceCompilerConfig.js';
@@ -57,16 +58,27 @@ test('a signed-in save reports success, local-only fallback, or a retryable fail
 });
 
 test('a first-time account load backs up local work instead of inventing history', () => {
-	const local = { data: ['measured here'], clientUpdatedAt: '2026-11-29T09:00:00Z' };
-	assert.deepEqual(loadOutcome(local, null), { kind: 'empty', record: local });
-	assert.match(hookSource, /outcome\.kind === 'empty'/);
-	assert.match(hookSource, /syncToAccount\(localRecord\.data/);
+	const localData = [{ id: 'measured' }];
+	const decision = planSyncLoad({
+		local: { present: true, envelope: { ownerToken: null, baseRevision: 0, unsynced: true }, data: localData },
+		remote: null,
+		currentOwnerToken: syncOwnerToken('user-a')
+	});
+	assert.equal(decision.action, SYNC_ACTIONS.FIRST_BACKUP);
+	assert.match(hookSource, /case SYNC_ACTIONS\.FIRST_BACKUP:/);
+	assert.match(hookSource, /syncToAccount\(/);
 });
 
 test('a newer account copy is an explicit conflict, never a silent overwrite', () => {
-	const local = { data: ['browser'], clientUpdatedAt: '2026-11-29T09:00:00Z' };
-	const remote = { data: ['account'], clientUpdatedAt: '2026-11-29T10:00:00Z' };
-	assert.deepEqual(loadOutcome(local, remote), { kind: 'conflict', localRecord: local, remoteRecord: remote });
+	const localData = [{ id: 'browser' }];
+	const remoteData = [{ id: 'account' }];
+	const decision = planSyncLoad({
+		local: { present: true, envelope: { ownerToken: syncOwnerToken('user-a'), baseRevision: 0, unsynced: true }, data: localData },
+		remote: { revision: 1, data: remoteData, clientUpdatedAt: '2026-11-29T10:00:00Z' },
+		currentOwnerToken: syncOwnerToken('user-a')
+	});
+	assert.equal(decision.action, SYNC_ACTIONS.CONFLICT);
+	assert.equal(decision.reason, 'stale-draft');
 	assert.match(hookSource, /choice === 'keep-account'/);
 	assert.match(hookSource, /SYNC_MESSAGES\.keptLocal/);
 	assert.match(hookSource, /SYNC_MESSAGES\.keptAccount/);
@@ -75,8 +87,7 @@ test('a newer account copy is an explicit conflict, never a silent overwrite', (
 test('unexpected account payloads are rejected before becoming visible history', () => {
 	assert.ok(safeParseRuns(JSON.stringify({ runs: [] })).error);
 	assert.ok(safeParseEntries('{broken').error);
-	assert.match(hookSource, /SYNC_MESSAGES\.remoteInvalid/g);
-	assert.equal(hookSource.match(/SYNC_MESSAGES\.remoteInvalid/g)?.length, 2);
+	assert.match(hookSource, /SYNC_MESSAGES\.remoteInvalid/);
 	assert.equal(SYNC_MESSAGES.remoteInvalid, 'The account backup has an unexpected format. Your browser copy is unchanged.');
 });
 
@@ -90,20 +101,37 @@ test('a retry that succeeds without a new message clears the stale failure statu
 	assert.match(hookSource, /else if \(outcome\.tone === 'success'\)/);
 });
 
-test('browser records cannot be auto-backed up under a different account', () => {
+test('browser records are backed up to their own account but never to another one', () => {
 	const currentOwnerToken = syncOwnerToken('user-a');
-	const localRecord = {
-		data: ['measured before sign-in'],
-		clientUpdatedAt: '2026-11-29T09:00:00Z',
-		ownerToken: null
-	};
+	const localData = ['measured before sign-in'];
+	// No account copy exists yet, so the browser work is its first backup.
 	assert.deepEqual(
-		planLocalLoad({ localRecord, remoteRecord: null, currentOwnerToken }),
-		{ kind: 'ownership-conflict', localRecord, remoteRecord: null, canKeepLocal: true }
+		planSyncLoad({
+			local: { present: true, envelope: { ownerToken: null, baseRevision: 0, unsynced: true }, data: localData },
+			remote: null,
+			currentOwnerToken
+		}),
+		{ action: SYNC_ACTIONS.FIRST_BACKUP, local: { present: true, envelope: { ownerToken: null, baseRevision: 0, unsynced: true }, data: localData } }
+	);
+	// An existing account copy turns the same record into a real choice.
+	assert.equal(
+		planSyncLoad({
+			local: { present: true, envelope: { ownerToken: null, baseRevision: 0, unsynced: true }, data: localData },
+			remote: { data: ['account'], revision: 1, clientUpdatedAt: '2026-11-29T10:00:00Z' },
+			currentOwnerToken
+		}).action,
+		SYNC_ACTIONS.CONFLICT
+	);
+	// Another account's record is never uploaded.
+	const foreignData = ['measured before sign-in'];
+	assert.deepEqual(
+		planSyncLoad({ local: { present: true, envelope: { ownerToken: syncOwnerToken('user-b'), baseRevision: 0, unsynced: true }, data: foreignData }, remote: null, currentOwnerToken }),
+		{ action: SYNC_ACTIONS.FOREIGN_LOCAL, local: { present: true, envelope: { ownerToken: syncOwnerToken('user-b'), baseRevision: 0, unsynced: true }, data: foreignData }, canKeepLocal: false }
 	);
 	assert.match(hookSource, /currentUserId \? syncOwnerToken\(currentUserId\) : null/);
-	assert.match(hookSource, /planLocalLoad\(\{ localRecord, remoteRecord: result\.data, currentOwnerToken \}\)/);
+	assert.match(hookSource, /planSyncLoad\(/);
 	assert.match(hookSource, /SYNC_MESSAGES\.foreignConflict/);
+	assert.match(hookSource, /case SYNC_ACTIONS\.FIRST_BACKUP:/);
 });
 
 test('clears keep a stamped tombstone for account users and remove the guest record', () => {
@@ -111,21 +139,21 @@ test('clears keep a stamped tombstone for account users and remove the guest rec
 	assert.match(hookSource, /normalizePayload = null/);
 	assert.match(hookSource, /const cleared = normalize\(emptyRecord\(\)\)/);
 	assert.match(hookSource, /localAccountClearFailedMessage/);
-	assert.match(hookSource, /setPendingSave\(\{ data, clientUpdatedAt, successMessage, failureMessage \}\)/);
-	assert.match(hookSource, /pendingSave\.failureMessage/);
-	assert.match(hookSource, /if \(currentUserId\) \{[\s\S]*writeLocal\(cleared, clientUpdatedAt\)/);
+	assert.match(hookSource, /setPendingSave\(\{ data, clientUpdatedAt, baseRevision, successMessage, failureMessage/);
+	assert.match(hookSource, /syncToAccount\(pendingSave\)/);
+	assert.match(hookSource, /if \(currentUserId\) \{[\s\S]*writeLocal\(cleared, envelope\)/);
 	assert.match(hookSource, /window\.localStorage\.removeItem\(storageKey\)/);
 	assert.match(hookSource, /hasLocalRef\.current/);
 	assert.match(hookSource, /createWriteQueue\(/);
 	assert.match(hookSource, /!latest \|\| generation !== generationRef\.current/);
 	assert.match(hookSource, /const clientUpdatedAt = new Date\(\)\.toISOString\(\);/);
-	assert.match(appSource, /key=\{currentUser\?\.id \?\? 'guest'\}/);
+	assert.match(appSource, /key=\{verifiedUser\?\.id \?\? 'guest'\}/);
 });
 
 test('both migrated logs keep guest anchors and the shared signed-in states', () => {
 	assert.match(appSource, /currentUser=\{currentUser\}/);
 	assert.match(hookSource, /saveOutcome\(result, \{/);
-	assert.match(hookSource, /planLocalLoad\(\{ localRecord, remoteRecord: result\.data, currentOwnerToken \}\)/);
+	assert.match(hookSource, /planSyncLoad\(/);
 
 	for (const [name, source, expectations] of [
 		['EV run logger', evSource, [/usePracticeSync\(/, /eventId: 'electricvehicle'/, /moduleId: 'practice-runs'/, /parsePayload: safeParseRuns/, /localSavedMessage: 'Run saved in this browser\.'/, /Choose which run history to keep/, /Retry account sync/]],
@@ -295,7 +323,7 @@ test('compiler sheets use the shared sync boundary with object payloads', () => 
 	}
 	assert.doesNotMatch(compilerSource, /window\.localStorage|practiceStore|supabase\.from/);
 	assert.match(compilerToolSource, /currentUser=\{currentUser\}/);
-	assert.match(appSource, /<CompilerTool[\s\S]*key=\{currentUser\?\.id \?\? 'guest'\}/);
+	assert.match(appSource, /<CompilerTool[\s\S]*key=\{verifiedUser\?\.id \?\? 'guest'\}/);
 
 	for (const wrapperPath of [
 		'../src/components/events/anatomy/AnatomyReferenceCompiler.jsx',

@@ -141,9 +141,94 @@ rollback;
 
 Expected: `boomilever_rows = 1` and the second payload replaced the first.
 
-## 4. Apply gate
+The client no longer calls `upsert` directly; it calls `save_practice_record`, which performs this conflict handling atomically. The check below supersedes section 3 for the shipped write path, but section 3 is retained because the unique constraint it verifies is what makes the RPC's `on conflict` safe.
 
-Only after all three checks pass: mark the migration applied in whatever migration tracker the project uses, then move to Phase 4 step 2 (EV RunLogger and Boomilever BuildLog) behind the single `practiceStore` boundary. Do not set `requiresAuth: true` for those tools.
+## 4. Server-owned revision checks
+
+Apply `supabase/migrations/20261213_sync_revisions.sql` first. Both tables gain `revision bigint not null default 1` and a `before update` trigger that increments it, so the client clock can never force an overwrite.
+
+### A stale base revision is refused, not applied
+
+```sql
+begin;
+set local role authenticated;
+set local request.jwt.claims = '{"sub":"USER_A_UUID","role":"authenticated"}';
+
+-- First save: the client expects no row (base revision 0).
+select * from public.save_practice_record(
+  'electricvehicle-c', 'practice-runs', 2027, '[{"label":"first"}]'::jsonb, now(), 0
+);
+
+-- A second device saved in between. This client still thinks it is revision 1.
+select * from public.save_practice_record(
+  'electricvehicle-c', 'practice-runs', 2027, '[{"label":"stale"}]'::jsonb, now(), 1
+);
+
+select data from public.practice_records
+where user_id = 'USER_A_UUID' and event_id = 'electricvehicle-c' and kind = 'practice-runs';
+rollback;
+```
+
+Expected: the first call returns `status = saved`, `revision = 1`; the second returns `status = conflict` with the account payload; the stored `data` is still `[{"label":"first"}]`.
+
+### The current revision is accepted and bumps the counter
+
+```sql
+begin;
+set local role authenticated;
+set local request.jwt.claims = '{"sub":"USER_A_UUID","role":"authenticated"}';
+
+select * from public.save_practice_record(
+  'electricvehicle-c', 'practice-runs', 2027, '[{"label":"first"}]'::jsonb, now(), 0
+);
+-- Same revision the first call returned.
+select * from public.save_practice_record(
+  'electricvehicle-c', 'practice-runs', 2027, '[{"label":"second"}]'::jsonb, now(), 1
+);
+rollback;
+```
+
+Expected: the second call returns `status = saved`, `revision = 2`, and `payload` equals the second array.
+
+### A preference save follows the same contract
+
+```sql
+begin;
+set local role authenticated;
+set local request.jwt.claims = '{"sub":"USER_A_UUID","role":"authenticated"}';
+
+select * from public.save_user_preferences(
+  'Ada', 'state', array['ev'], '{}'::jsonb, '{}'::jsonb, now(), 0
+);
+select * from public.save_user_preferences(
+  'Ada', 'state', array['ev','anatomy'], '{}'::jsonb, '{}'::jsonb, now(), 1
+);
+select * from public.save_user_preferences(
+  'Stale', 'regional', array[]::text[], '{}'::jsonb, '{}'::jsonb, now(), 1
+);
+rollback;
+```
+
+Expected: saves return `revision = 1` then `revision = 2`; the third call returns `status = conflict` with the revision-2 `payload` (`starred_event_ids` still contains both events).
+
+### The RPCs stay RLS-scoped
+
+```sql
+begin;
+set local role authenticated;
+set local request.jwt.claims = '{"sub":"USER_B_UUID","role":"authenticated"}';
+
+select * from public.save_practice_record(
+  'electricvehicle-c', 'practice-runs', 2027, '[{"label":"other account"}]'::jsonb, now(), 0
+);
+rollback;
+```
+
+Expected: the call inserts for `USER_B_UUID` only (or is refused if the JWT claim does not match any row policy); it must never read or modify `USER_A_UUID`'s row. Repeat with `anon` and expect `permission denied for function save_practice_record`.
+
+## 5. Apply gate
+
+Only after all of the above pass: mark the migration applied in whatever migration tracker the project uses, then move to Phase 4 step 2 (EV RunLogger and Boomilever BuildLog) behind the single `practiceStore` boundary. Do not set `requiresAuth: true` for those tools.
 
 ## Verified 2026-11-29 (core RLS only)
 

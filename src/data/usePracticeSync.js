@@ -1,13 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { readStorageWithLegacy } from '../seasons/storageKeys.js';
 import { practiceStore } from './practiceStore.js';
-import { readSyncMeta, syncMetaJson, syncMetaKey, syncOwnerToken } from './practiceUtils.js';
-import { createWriteQueue, planLocalLoad, saveOutcome, SYNC_MESSAGES } from './practiceSyncUtils.js';
+import { syncMetaKey, syncOwnerToken } from './practiceUtils.js';
+import { emptyEnvelope, markDraft, markOwned, markSynced, readEnvelope, writeEnvelope } from './recordEnvelope.js';
+import { SYNC_ACTIONS, chooseConflictResolution, mergePracticeData, planSyncLoad } from './syncPlanner.js';
+import { createWriteQueue, saveOutcome, SYNC_MESSAGES } from './practiceSyncUtils.js';
 
 /**
- * Shared local-first sync engine for whole-payload practice records.
- * localStorage stays the source of truth for the open tool; Supabase is an
- * opt-in backup for signed-in users and never gates a guest.
+ * Shared sync engine for whole-payload practice records.
+ * localStorage is the guest store and offline cache; a signed-in account row
+ * is authoritative when available and never gates a guest.
+ *
+ * The account's `revision` decides whether a local draft may be uploaded. A
+ * client clock is only a display timestamp and never settles a conflict.
  */
 export function usePracticeSync({
 	storageKey,
@@ -37,7 +42,7 @@ export function usePracticeSync({
 	const [pendingSave, setPendingSave] = useState(null);
 	const [conflict, setConflict] = useState(null);
 	const entriesRef = useRef([]);
-	const metaRef = useRef(null);
+	const envelopeRef = useRef(null);
 	const hasLocalRef = useRef(false);
 	const mountedRef = useRef(true);
 	const generationRef = useRef(0);
@@ -48,15 +53,41 @@ export function usePracticeSync({
 	const pendingSyncRef = useRef(null);
 	const currentUserId = currentUser?.id ?? null;
 	const currentOwnerToken = currentUserId ? syncOwnerToken(currentUserId) : null;
-	const writeQueue = useMemo(() => createWriteQueue((payload) => store.savePracticeRecord(
-		eventId, moduleId, season, payload.data, payload.clientUpdatedAt
-	)), [eventId, moduleId, season, store]);
-	const emptyRecord = useCallback(() => (
-		typeof emptyPayload === 'function' ? emptyPayload() : emptyPayload
-	), [emptyPayload]);
 	const normalize = useCallback((value) => (
 		typeof normalizePayload === 'function' ? normalizePayload(value) : value
 	), [normalizePayload]);
+	const emptyRecord = useCallback(() => (
+		typeof emptyPayload === 'function' ? emptyPayload() : emptyPayload
+	), [emptyPayload]);
+
+	// The revision is resolved at execution time, not when the write is queued:
+	// two quick saves otherwise both carry the same stale base revision and the
+	// second would conflict with the first save's own successful bump.
+	const writeQueue = useMemo(() => createWriteQueue((payload) => store.savePracticeRecord(
+		eventId, moduleId, season, payload.data, payload.clientUpdatedAt,
+		payload.baseRevision ?? 0
+	)), [eventId, moduleId, season, store]);
+
+	const currentEnvelope = useCallback(() => {
+		if (envelopeRef.current) return envelopeRef.current;
+		// Old data predates the sidecar. Treat it as a draft at revision 0: it
+		// can be backed up when no account row exists, but it can never silently
+		// overwrite one.
+		if (hasLocalRef.current) return { ...emptyEnvelope(null), unsynced: true };
+		return emptyEnvelope(currentOwnerToken);
+	}, [currentOwnerToken]);
+
+	const writeSidecar = useCallback((envelope) => {
+		envelopeRef.current = envelope;
+		try {
+			window.localStorage.setItem(syncMetaKey(storageKey), writeEnvelope(envelope));
+			return true;
+		} catch {
+			// The payload is still durable; losing the sidecar only means the
+			// next load treats a local copy as a legacy draft.
+			return false;
+		}
+	}, [storageKey]);
 
 	useEffect(() => {
 		mountedRef.current = true;
@@ -68,8 +99,7 @@ export function usePracticeSync({
 	}, []);
 
 	// A silent, auto-persisting tool can be closed inside its debounce window.
-	// Flush the pending account write when the page is hidden or unloaded so the
-	// account copy keeps up with the browser copy.
+	// Flush the pending account write when the page is hidden or unloaded.
 	useEffect(() => {
 		const flushPendingSync = () => {
 			const run = pendingSyncRef.current;
@@ -110,13 +140,13 @@ export function usePracticeSync({
 					}
 				}
 				hasLocalRef.current = usableLocal;
-				metaRef.current = usableLocal ? readSyncMeta(window.localStorage.getItem(syncMetaKey(storageKey))) : null;
+				envelopeRef.current = usableLocal
+					? readEnvelope(window.localStorage.getItem(syncMetaKey(storageKey)))
+					: null;
 			} catch {
 				hasLocalRef.current = false;
-				metaRef.current = null;
-				if (mountedRef.current) {
-					setError(localUnavailableMessage);
-				}
+				envelopeRef.current = null;
+				if (mountedRef.current) setError(localUnavailableMessage);
 			} finally {
 				if (mountedRef.current) setLoaded(true);
 			}
@@ -124,17 +154,12 @@ export function usePracticeSync({
 		return () => window.clearTimeout(timer);
 	}, [storageKey, legacyKey, setEntries, parsePayload, normalize, localLoadedMessage, localUnavailableMessage]);
 
-	const writeLocal = useCallback((data, clientUpdatedAt) => {
-		const ownerToken = currentUserId ? syncOwnerToken(currentUserId) : null;
+	const writeLocal = useCallback((data, envelope) => {
 		const value = normalize(data);
+		const next = envelope ?? markDraft(currentEnvelope(), new Date().toISOString());
 		try {
 			window.localStorage.setItem(storageKey, JSON.stringify(value));
-			try {
-				window.localStorage.setItem(syncMetaKey(storageKey), syncMetaJson(clientUpdatedAt, ownerToken));
-				metaRef.current = { clientUpdatedAt, ownerToken };
-			} catch {
-				metaRef.current = null;
-			}
+			writeSidecar(next);
 			hasLocalRef.current = true;
 			entriesRef.current = value;
 			setError('');
@@ -148,30 +173,93 @@ export function usePracticeSync({
 			}
 			return false;
 		}
-	}, [storageKey, setEntries, currentUserId, normalize]);
+	}, [storageKey, setEntries, normalize, currentEnvelope, writeSidecar]);
 
-	const syncToAccount = useCallback(async (data, clientUpdatedAt, successMessage = SYNC_MESSAGES.accountSaved, failureMessage = localAccountFailedMessage, localMessage = localSavedMessage) => {
+	function conflictView(decision) {
+		if (decision.action === SYNC_ACTIONS.FOREIGN_LOCAL) {
+			return { reason: 'ownership-conflict', canKeepLocal: false, canMerge: false, decision };
+		}
+		const ownerless = decision.action === SYNC_ACTIONS.CONFLICT && decision.reason === 'ownerless';
+		return {
+			reason: ownerless ? 'ownership-conflict' : 'divergent',
+			canKeepLocal: decision.canKeepLocal !== false,
+			canMerge: Boolean(decision.canMerge),
+			decision
+		};
+	}
+
+	const syncToAccount = useCallback(async ({
+		data, clientUpdatedAt, baseRevision = null,
+		successMessage, failureMessage = localAccountFailedMessage, localMessage = localSavedMessage
+	}) => {
 		if (!currentUserId) return;
 		const generation = (generationRef.current += 1);
 		setBusy(true);
-		setPendingSave({ data, clientUpdatedAt, successMessage, failureMessage });
-		const { result, latest } = await writeQueue.enqueue({ data, clientUpdatedAt });
-		if (!mountedRef.current || !latest || generation !== generationRef.current) return;
-		const outcome = saveOutcome(result, {
-			localSaved: localMessage,
-			accountSaved: successMessage,
-			accountFailed: failureMessage
+		setPendingSave({ data, clientUpdatedAt, baseRevision, successMessage, failureMessage, localMessage });
+		const { result, latest } = await writeQueue.enqueue({
+			data, clientUpdatedAt, baseRevision
 		});
-		if (outcome.message !== null) {
-			setStatus({ message: outcome.message, tone: outcome.tone });
-		} else if (outcome.tone === 'success') {
-			// A first backup intentionally has no new-save message, but it must
-			// still clear a stale "sync unavailable" error left by an earlier try.
-			setStatus({ message: '', tone: 'status' });
+		if (!mountedRef.current || !latest || generation !== generationRef.current) return;
+		if (result.ok) {
+			writeSidecar(markSynced(currentEnvelope(), result.revision, clientUpdatedAt));
+			const outcome = saveOutcome(result, {
+				localSaved: localMessage,
+				accountSaved: successMessage,
+				accountFailed: failureMessage
+			});
+			if (outcome.message !== null) {
+				setStatus({ message: outcome.message, tone: outcome.tone });
+			} else if (outcome.tone === 'success') {
+				// A first backup intentionally has no new-save message, but it must
+				// still clear a stale "sync unavailable" error left by an earlier try.
+				setStatus({ message: '', tone: 'status' });
+			}
+			setPendingSave(null);
+			setConflict(null);
+		} else if (result.reason === 'conflict') {
+			const local = {
+				present: true,
+				envelope: currentEnvelope(),
+				data: entriesRef.current
+			};
+			const decision = {
+				action: SYNC_ACTIONS.CONFLICT,
+				reason: 'stale-draft',
+				local,
+				remote: result.remote,
+				canKeepLocal: true,
+				canMerge: mergePracticeData(local.data, result.remote?.data) !== null
+			};
+			setConflict(conflictView(decision));
+			setStatus({ message: SYNC_MESSAGES.conflict, tone: 'error' });
+			setPendingSave(null);
+		} else {
+			const outcome = saveOutcome(result, {
+				localSaved: localMessage,
+				accountSaved: successMessage,
+				accountFailed: failureMessage
+			});
+			if (outcome.message !== null) setStatus({ message: outcome.message, tone: outcome.tone });
+			setPendingSave(outcome.pending ? { data, clientUpdatedAt, baseRevision, successMessage, failureMessage, localMessage } : null);
 		}
-		setPendingSave(outcome.pending ? { data, clientUpdatedAt, successMessage, failureMessage } : null);
 		setBusy(false);
-	}, [currentUserId, localSavedMessage, localAccountFailedMessage, writeQueue]);
+	}, [currentUserId, localSavedMessage, localAccountFailedMessage, writeQueue, writeSidecar, currentEnvelope]);
+
+	const adoptRemote = useCallback((remote) => {
+		const parsed = parsePayload(JSON.stringify(remote.data));
+		if (parsed.error) {
+			setStatus({ message: SYNC_MESSAGES.remoteInvalid, tone: 'error' });
+			return false;
+		}
+		const envelope = markSynced(
+			markOwned(currentEnvelope(), currentOwnerToken),
+			remote.revision ?? 0,
+			remote.clientUpdatedAt
+		);
+		if (!writeLocal(parsed.value, envelope)) return false;
+		setStatus({ message: 'Account backup loaded into this browser.', tone: 'status' });
+		return true;
+	}, [parsePayload, currentEnvelope, currentOwnerToken, writeLocal]);
 
 	useEffect(() => {
 		if (!currentUserId || !loaded) return undefined;
@@ -185,53 +273,68 @@ export function usePracticeSync({
 				}
 				return;
 			}
-			const localRecord = hasLocalRef.current
-				? {
-						data: entriesRef.current,
-						clientUpdatedAt: metaRef.current?.clientUpdatedAt ?? null,
-						ownerToken: metaRef.current?.ownerToken ?? null
-					}
-				: null;
-			const outcome = planLocalLoad({ localRecord, remoteRecord: result.data, currentOwnerToken });
-			if (outcome.kind === 'empty') {
-				// A signed-in browser with existing local practice owned by this
-				// account becomes its first backup, without inventing history.
-				if (localRecord) {
-					const backupStamp = localRecord.clientUpdatedAt ?? new Date().toISOString();
-					// An unstamped browser record gets a clock in localStorage too, so
-					// later comparisons use the same timestamp that reached the account.
-					if (!localRecord.clientUpdatedAt) writeLocal(localRecord.data, backupStamp);
-					void syncToAccount(localRecord.data, backupStamp, null);
-				}
+			const decision = planSyncLoad({
+				local: {
+					present: hasLocalRef.current,
+					envelope: currentEnvelope(),
+					data: entriesRef.current
+				},
+				remote: result.data,
+				currentOwnerToken
+			});
+			switch (decision.action) {
+			case SYNC_ACTIONS.EMPTY:
+				return;
+			case SYNC_ACTIONS.ADOPT_REMOTE:
+				adoptRemote(decision.remote);
+				return;
+			case SYNC_ACTIONS.FIRST_BACKUP: {
+				const stamp = currentEnvelope().savedAt ?? new Date().toISOString();
+				const value = normalize(decision.local.data);
+				const envelope = markDraft(markOwned(currentEnvelope(), currentOwnerToken), stamp);
+				if (!writeLocal(value, envelope)) return;
+				void syncToAccount({
+					data: value, clientUpdatedAt: stamp, successMessage: null,
+					failureMessage: localAccountFailedMessage
+				});
 				return;
 			}
-			if (outcome.kind === 'keep-local') return;
-			if (outcome.kind === 'adopt-remote') {
-				const parsed = parsePayload(JSON.stringify(outcome.record.data));
-				if (parsed.error) {
-					setStatus({ message: SYNC_MESSAGES.remoteInvalid, tone: 'error' });
-					return;
-				}
-				if (writeLocal(parsed.value, outcome.record.clientUpdatedAt ?? new Date().toISOString())) {
-					setStatus({ message: 'Account backup loaded into this browser.', tone: 'status' });
-				}
+			case SYNC_ACTIONS.PUSH_DRAFT:
+				void syncToAccount({
+					data: normalize(entriesRef.current),
+					clientUpdatedAt: currentEnvelope().savedAt ?? new Date().toISOString(),
+					successMessage: SYNC_MESSAGES.draftSynced,
+					failureMessage: localAccountFailedMessage
+				});
 				return;
+			case SYNC_ACTIONS.PUSH_CLEAR:
+				// A clear is destructive: it stays pending for an explicit retry
+				// rather than being replayed on every page load.
+				setPendingSave({
+					data: normalize(emptyRecord()),
+					clientUpdatedAt: currentEnvelope().savedAt ?? new Date().toISOString(),
+					baseRevision: currentEnvelope().baseRevision,
+					successMessage: localAccountClearedMessage,
+					failureMessage: localAccountClearFailedMessage
+				});
+				return;
+			case SYNC_ACTIONS.CLEAR_COMPLETE:
+				writeSidecar(markSynced(currentEnvelope(), 0));
+				return;
+			default:
+				setConflict(conflictView(decision));
+				setStatus({
+					message: decision.action === SYNC_ACTIONS.FOREIGN_LOCAL
+						? SYNC_MESSAGES.foreignConflict
+						: (decision.reason === 'ownerless' ? SYNC_MESSAGES.ownershipConflict : SYNC_MESSAGES.conflict),
+					tone: 'error'
+				});
 			}
-			setConflict({
-				reason: outcome.kind,
-				canKeepLocal: outcome.canKeepLocal !== false,
-				localRecord: outcome.localRecord,
-				remoteRecord: outcome.remoteRecord
-			});
-			setStatus({
-				message: outcome.kind === 'ownership-conflict'
-					? (outcome.canKeepLocal ? SYNC_MESSAGES.ownershipConflict : SYNC_MESSAGES.foreignConflict)
-					: SYNC_MESSAGES.conflict,
-				tone: 'error'
-			});
 		})();
 		return () => { cancelled = true; };
-	}, [currentUserId, currentOwnerToken, loaded, eventId, moduleId, season, parsePayload, writeLocal, syncToAccount, store]);
+	}, [currentUserId, currentOwnerToken, loaded, eventId, moduleId, season, store,
+		currentEnvelope, adoptRemote, normalize, emptyRecord, writeLocal, writeSidecar,
+		syncToAccount, localAccountFailedMessage, localAccountClearedMessage, localAccountClearFailedMessage]);
 
 	/**
 	 * `quiet` keeps an auto-persisting tool from announcing every keystroke;
@@ -245,10 +348,9 @@ export function usePracticeSync({
 		const value = normalize(data);
 		// The browser copy is written first and synchronously because it is the
 		// durability floor: a closed tab or a failed request must never lose the
-		// edit. It is not the store the student is told about, though — a
-		// signed-in save is reported by what happened to the account copy, and a
-		// failed account write falls back to this browser copy with a retry.
-		if (!writeLocal(value, clientUpdatedAt)) return false;
+		// edit. A signed-in save is reported by what happened to the account copy.
+		const envelope = markDraft(markOwned(currentEnvelope(), currentOwnerToken), clientUpdatedAt);
+		if (!writeLocal(value, envelope)) return false;
 		setConflict(null);
 		if (!currentUserId) {
 			if (!quiet) setStatus({ message: localSavedMessage, tone: 'status' });
@@ -257,13 +359,12 @@ export function usePracticeSync({
 		if (!quiet) setStatus({ message: SYNC_MESSAGES.savingToAccount, tone: 'status' });
 		const runSync = () => {
 			pendingSyncRef.current = null;
-			void syncToAccount(
-				value,
-				clientUpdatedAt,
-				quiet ? '' : localAccountSavedMessage,
-				localAccountFailedMessage,
-				quiet ? '' : localSavedMessage
-			);
+			void syncToAccount({
+				data: value, clientUpdatedAt,
+				successMessage: quiet ? '' : localAccountSavedMessage,
+				failureMessage: localAccountFailedMessage,
+				localMessage: quiet ? '' : localSavedMessage
+			});
 		};
 		if (debounceMs) {
 			pendingSyncRef.current = runSync;
@@ -274,7 +375,8 @@ export function usePracticeSync({
 			runSync();
 		}
 		return true;
-	}, [writeLocal, syncToAccount, normalize, localSavedMessage, localAccountSavedMessage, localAccountFailedMessage, currentUserId]);
+	}, [writeLocal, syncToAccount, normalize, localSavedMessage, localAccountSavedMessage,
+		localAccountFailedMessage, currentUserId, currentOwnerToken, currentEnvelope]);
 
 	const clearLocal = useCallback(() => {
 		const clientUpdatedAt = new Date().toISOString();
@@ -282,7 +384,10 @@ export function usePracticeSync({
 		if (currentUserId) {
 			// Keep a stamped empty tombstone: deleting the keys would let a failed
 			// account clear resurrect the old row on the next load.
-			if (!writeLocal(cleared, clientUpdatedAt)) return false;
+			const envelope = markDraft(
+				markOwned(currentEnvelope(), currentOwnerToken), clientUpdatedAt, { clear: true }
+			);
+			if (!writeLocal(cleared, envelope)) return false;
 		} else {
 			// Guests have no account row to resurrect, so a clear removes the
 			// browser record entirely — the original guest-facing contract.
@@ -293,44 +398,66 @@ export function usePracticeSync({
 				// Ignore: the in-memory editor still resets below.
 			}
 			hasLocalRef.current = false;
-			metaRef.current = null;
+			envelopeRef.current = null;
 			entriesRef.current = cleared;
 			setError('');
 			setEntries(cleared);
 		}
 		setConflict(null);
 		setStatus({ message: localClearedMessage, tone: 'status' });
-		void syncToAccount(cleared, clientUpdatedAt, localAccountClearedMessage, localAccountClearFailedMessage);
+		if (currentUserId) {
+			void syncToAccount({
+				data: cleared, clientUpdatedAt,
+				successMessage: localAccountClearedMessage,
+				failureMessage: localAccountClearFailedMessage
+			});
+		}
 		return true;
-	}, [writeLocal, syncToAccount, localClearedMessage, localAccountClearedMessage, localAccountClearFailedMessage, emptyRecord, normalize, storageKey, setEntries, currentUserId]);
+	}, [writeLocal, syncToAccount, localClearedMessage, localAccountClearedMessage,
+		localAccountClearFailedMessage, emptyRecord, normalize, storageKey, setEntries,
+		currentUserId, currentOwnerToken, currentEnvelope]);
 
 	const resolveConflict = useCallback((choice) => {
 		if (!conflict || busy) return;
-		const clientUpdatedAt = new Date().toISOString();
-		if (choice === 'keep-account') {
-			const parsed = conflict.remoteRecord
-				? parsePayload(JSON.stringify(conflict.remoteRecord.data))
-				: { value: emptyRecord() };
-			if (parsed.error) {
-				setStatus({ message: SYNC_MESSAGES.remoteInvalid, tone: 'error' });
-				return;
-			}
-			const value = normalize(parsed.value);
-			if (!writeLocal(value, clientUpdatedAt)) return;
-			void syncToAccount(value, clientUpdatedAt, SYNC_MESSAGES.keptAccount);
-		} else if (choice === 'keep-local' && conflict.canKeepLocal !== false) {
-			const value = normalize(entriesRef.current);
-			if (!writeLocal(value, clientUpdatedAt)) return;
-			void syncToAccount(value, clientUpdatedAt, SYNC_MESSAGES.keptLocal);
-		} else {
+		const decision = conflict.decision;
+		const resolution = chooseConflictResolution(decision, choice);
+		if (choice === 'keep-account' && !decision.remote) {
+			// A foreign local record with no account row: discard it locally and
+			// make the account's empty first row explicit rather than uploading it.
+			const value = normalize(emptyRecord());
+			const stamp = new Date().toISOString();
+			if (!writeLocal(value, markDraft(markOwned(currentEnvelope(), currentOwnerToken), stamp))) return;
+			setConflict(null);
+			void syncToAccount({
+				data: value, clientUpdatedAt: stamp, successMessage: SYNC_MESSAGES.keptAccount
+			});
 			return;
 		}
+		if (!resolution) return;
+		if (resolution.action === SYNC_ACTIONS.ADOPT_REMOTE) {
+			if (adoptRemote(resolution.remote)) setConflict(null);
+			return;
+		}
+		const value = normalize(resolution.local.data);
+		const stamp = new Date().toISOString();
+		const envelope = markDraft(
+			markOwned(currentEnvelope(), currentOwnerToken), stamp,
+			{ clear: decision.reason === 'clear-stale' }
+		);
+		if (!writeLocal(value, envelope)) return;
 		setConflict(null);
-	}, [conflict, busy, parsePayload, normalize, writeLocal, syncToAccount, emptyRecord]);
+		void syncToAccount({
+			data: value, clientUpdatedAt: stamp,
+			baseRevision: resolution.baseRevision,
+			successMessage: choice === 'merge' ? SYNC_MESSAGES.merged : SYNC_MESSAGES.keptLocal,
+			failureMessage: localAccountFailedMessage
+		});
+	}, [conflict, busy, normalize, emptyRecord, writeLocal, currentEnvelope, currentOwnerToken,
+		syncToAccount, adoptRemote, localAccountFailedMessage]);
 
 	const retry = useCallback(() => {
 		if (!pendingSave || busy) return;
-		void syncToAccount(pendingSave.data, pendingSave.clientUpdatedAt, pendingSave.successMessage, pendingSave.failureMessage);
+		void syncToAccount(pendingSave);
 	}, [pendingSave, busy, syncToAccount]);
 
 	const clearStatus = useCallback(() => {
